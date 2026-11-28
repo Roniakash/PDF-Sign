@@ -1,14 +1,18 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Header } from './components/Header'
-import { PdfUploader } from './components/PdfUploader'
-import { SignaturePad } from './components/SignaturePad'
-import { GenerateCard } from './components/GenerateCard'
-import { PdfPreview } from './components/PdfPreview'
+import { Sidebar } from './components/Sidebar'
 import { ToastContainer } from './components/ToastContainer'
-import { previewPdfPage, signPdf, healthCheck } from './api'
+import { SignPdfPage } from './pages/SignPdfPage'
+import { MergePdfsPage } from './pages/MergePdfsPage'
+import { CompressPdfPage } from './pages/CompressPdfPage'
+import { ConvertToPdfPage } from './pages/ConvertToPdfPage'
+import { ConvertFromPdfPage } from './pages/ConvertFromPdfPage'
+import { HomePage } from './pages/HomePage'
+import { healthCheck } from './api'
+import { HOME_PATH, HOME_TITLE, MODULES } from './modules'
+import { navClick, navigate, usePath } from './router'
 import type { Toast } from './types'
-
-
+import type { ToolPageProps } from './usePdfResult'
 
 function formatDate(d: Date): string {
   return d.toLocaleDateString('en-US', {
@@ -19,24 +23,36 @@ function formatDate(d: Date): string {
   })
 }
 
+// Page component for each module path
+const PAGES: Record<string, React.FC<ToolPageProps>> = {
+  '/sign-pdf': SignPdfPage,
+  '/merge-pdfs': MergePdfsPage,
+  '/compress-pdf-size': CompressPdfPage,
+  '/convert-to-pdf': ConvertToPdfPage,
+  '/convert-from-pdf': ConvertFromPdfPage,
+}
+
 let toastId = 0
 
 export default function App() {
-  const [pdfFile, setPdfFile] = useState<File | null>(null)
-  const [signatureBlob, setSignatureBlob] = useState<Blob | null>(null)
+  const path = usePath()
+  // The open tool, or null on the home page ("/")
+  const active = MODULES.find((m) => m.path === path) ?? null
+  const title = active ? active.title : HOME_TITLE
 
-  // Preview state
-  const [previewImage, setPreviewImage] = useState<string | null>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const [currentPage, setCurrentPage] = useState(0)
-  const [totalPages, setTotalPages] = useState(0)
-  const [previewMode, setPreviewMode] = useState<'original' | 'signed'>('original')
+  // Unknown address -> home
+  useEffect(() => {
+    if (!active && path !== HOME_PATH) navigate(HOME_PATH, true)
+  }, [active, path])
 
-  // Signed result
-  const [isGenerating, setIsGenerating] = useState(false)
-  const [signedPdfBlob, setSignedPdfBlob] = useState<Blob | null>(null)
-  const [signedPdfUrl, setSignedPdfUrl] = useState<string | null>(null)
-  const [signedFileName, setSignedFileName] = useState('signed.pdf')
+  useEffect(() => {
+    document.title = active ? `${title} · Oxbow PDF Tools` : 'Oxbow PDF Tools'
+  }, [active, title])
+
+  // Tools menu: shown on the home page, closed when a tool is open.
+  // The header button overrides that for the page you are on.
+  const [menuOverride, setMenuOverride] = useState<{ path: string; open: boolean } | null>(null)
+  const menuOpen = menuOverride && menuOverride.path === path ? menuOverride.open : !active
 
   // Backend status
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null)
@@ -44,11 +60,11 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<Toast[]>([])
 
-  const addToast = (message: string, type: Toast['type'] = 'info') => {
+  const addToast = useCallback((message: string, type: Toast['type'] = 'info') => {
     const id = String(++toastId)
     setToasts((prev) => [...prev, { id, message, type }])
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4000)
-  }
+  }, [])
 
   const removeToast = (id: string) => setToasts((prev) => prev.filter((t) => t.id !== id))
 
@@ -58,135 +74,63 @@ export default function App() {
       setBackendOnline(ok)
       if (!ok) addToast('Backend is offline. Start the Python server first.', 'error')
     })
-  }, [])
-
-  // Fetch preview when PDF or page changes
-  const fetchPreview = useCallback(
-    async (file: File | Blob, page: number, isSignedPdf = false) => {
-      setPreviewLoading(true)
-      try {
-        const data = await previewPdfPage(file, page)
-        setPreviewImage(data.image)
-        setTotalPages(data.total_pages)
-        setCurrentPage(data.page)
-        setPreviewMode(isSignedPdf ? 'signed' : 'original')
-      } catch (err) {
-        addToast('Could not render PDF preview. Is the backend running?', 'error')
-      } finally {
-        setPreviewLoading(false)
-      }
-    },
-    [],
-  )
-
-  // When a new PDF is selected, preview page 0
-  const handlePdfSelected = (file: File) => {
-    setPdfFile(file)
-    setSignedPdfBlob(null)
-    setSignedPdfUrl(null)
-    setCurrentPage(0)
-    fetchPreview(file, 0, false)
-  }
-
-  // Page nav
-  const handlePageChange = (delta: number) => {
-    const newPage = currentPage + delta
-    if (newPage < 0 || newPage >= totalPages) return
-    const sourceFile = previewMode === 'signed' && signedPdfBlob ? signedPdfBlob : pdfFile
-    if (sourceFile) fetchPreview(sourceFile, newPage, previewMode === 'signed')
-  }
-
-  // Generate signed PDF
-  const handleGenerate = async () => {
-    if (!pdfFile || !signatureBlob) return
-    setIsGenerating(true)
-    try {
-      const blob = await signPdf(pdfFile, signatureBlob)
-      const url = URL.createObjectURL(blob)
-      setSignedPdfBlob(blob)
-      setSignedPdfUrl(url)
-      const safeName = pdfFile.name.replace('.pdf', '') + '_signed.pdf'
-      setSignedFileName(safeName)
-      addToast('PDF signed successfully! 🎉', 'success')
-      // Show signed preview
-      fetchPreview(blob, 0, true)
-    } catch (err: any) {
-      const msg = err?.response?.data?.detail || 'Failed to sign PDF. Check the backend logs.'
-      addToast(msg, 'error')
-    } finally {
-      setIsGenerating(false)
-    }
-  }
-
-  const canGenerate = !!pdfFile && !!signatureBlob && backendOnline === true
+  }, [addToast])
 
   return (
     <>
-      <Header today={formatDate(new Date())} />
+      <Header
+        today={formatDate(new Date())}
+        title={title}
+        menuOpen={menuOpen}
+        onToggleMenu={() => setMenuOverride({ path, open: !menuOpen })}
+      />
 
       {/* Backend offline banner */}
       {backendOnline === false && (
-        <div
-          style={{
-            background: 'linear-gradient(90deg, #fef2f2, #fee2e2)',
-            borderBottom: '1px solid #fca5a5',
-            padding: '10px 2.5rem',
-            fontSize: 13,
-            fontWeight: 600,
-            color: '#b91c1c',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}
-          role="alert"
-        >
-          ⚠️ Backend is offline — run{' '}
-          <code
-            style={{
-              background: '#fee2e2',
-              border: '1px solid #fca5a5',
-              borderRadius: 4,
-              padding: '1px 6px',
-              fontFamily: 'monospace',
-            }}
-          >
-            uvicorn main:app --reload
-          </code>{' '}
-          in the <code style={{ fontFamily: 'monospace' }}>backend/</code> folder.
+        <div className="offline-banner" role="alert">
+          ⚠️ Backend is offline — run <code>uvicorn main:app --reload</code> in the{' '}
+          <code>backend/</code> folder.
         </div>
       )}
 
-      <main className="app-main" role="main">
-        {/* TOP ROW — 3 cards side by side */}
-        <div className="top-cards-row">
-          <PdfUploader onFileSelected={handlePdfSelected} pdfFile={pdfFile} />
-          <SignaturePad onSignatureReady={setSignatureBlob} signatureBlob={signatureBlob} />
-          <GenerateCard
-            canGenerate={canGenerate}
-            isGenerating={isGenerating}
-            signedPdfUrl={signedPdfUrl}
-            signedFileName={signedFileName}
-            onGenerate={handleGenerate}
-          />
-        </div>
+      <div className="app-shell">
+        <Sidebar activePath={active ? active.path : HOME_PATH} open={menuOpen} />
 
-        {/* PREVIEW ROW — full width */}
-        <div className="preview-row">
-          <PdfPreview
-            previewImage={previewImage}
-            isLoading={previewLoading}
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={handlePageChange}
-            mode={previewMode}
-            signedPdfUrl={signedPdfUrl}
-          />
-        </div>
-      </main>
+        <div className="app-content">
+          <main className="app-main" role="main">
+            {!active && (
+              <div className="tool-page narrow home">
+                <HomePage />
+              </div>
+            )}
 
-      <footer className="app-footer">
-        PDF Signer · Powered by PyMuPDF &amp; FastAPI · All processing is local
-      </footer>
+            {/* Every tool stays mounted, so files you added are still there when you come back */}
+            {MODULES.map((m) => {
+              const Page = PAGES[m.path]
+              return (
+                <div key={m.path} className={`tool-page ${m.wide ? '' : 'narrow'}`} hidden={m.path !== active?.path}>
+                  <div className="page-intro">
+                    <a href={HOME_PATH} className="back-link" onClick={navClick(HOME_PATH)}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <line x1="19" y1="12" x2="5" y2="12" />
+                        <polyline points="12 19 5 12 12 5" />
+                      </svg>
+                      All tools
+                    </a>
+                    <p>{m.summary}</p>
+                  </div>
+                  <Page backendOnline={backendOnline} notify={addToast} />
+                </div>
+              )
+            })}
+          </main>
+
+          <footer className="app-footer">
+            <span>PDF Signer · Powered by</span>
+            <img src="/oxbow_intellect_logo.jpeg" alt="Oxbow Intellect" className="app-footer-logo" />
+          </footer>
+        </div>
+      </div>
 
       <ToastContainer toasts={toasts} onRemove={removeToast} />
     </>

@@ -6,10 +6,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: {
-      '/sign-pdf':    { target: 'http://localhost:8000', changeOrigin: true },
-      '/preview-pdf': { target: 'http://localhost:8000', changeOrigin: true },
-      '/health':      { target: 'http://localhost:8000', changeOrigin: true },
-    },
+    // No API proxy: the app calls the backend by full URL in dev (see src/api.ts),
+    // and a proxy for "/sign-pdf" would hijack that page's address.
   },
 })

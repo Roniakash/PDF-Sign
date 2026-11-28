@@ -2,3 +2,7 @@ fastapi==0.115.0
 uvicorn[standard]==0.30.6
 pymupdf==1.24.10
 python-multipart==0.0.12
+# Convert from PDF
+pdf2docx==0.5.8        # PDF -> Word; newer releases need a newer PyMuPDF than the one pinned above
+openpyxl==3.1.5        # PDF -> Excel
+python-pptx==1.0.2     # PDF -> PowerPoint (picture slides when LibreOffice is unavailable)

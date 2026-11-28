@@ -39,3 +39,7 @@ Thumbs.db
 # ── Logs ─────────────────────────────────────────────────────────────────────
 *.log
 npm-debug.log*
+
+# ── Saved signatures (user data, created at runtime) ──────────────────────────
+frontend/public/signature/*
+!frontend/public/signature/.gitkeep

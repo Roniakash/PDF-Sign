@@ -2,6 +2,9 @@ import React from 'react'
 
 interface HeaderProps {
   today: string
+  title: string
+  menuOpen: boolean
+  onToggleMenu: () => void
 }
 
 const CalendarIcon = () => (
@@ -13,17 +16,33 @@ const CalendarIcon = () => (
   </svg>
 )
 
-export const Header: React.FC<HeaderProps> = ({ today }) => {
+export const Header: React.FC<HeaderProps> = ({ today, title, menuOpen, onToggleMenu }) => {
   return (
     <header className="app-header" role="banner">
       {/* ── Left: Title block ── */}
       <div className="header-brand">
+        <button
+          type="button"
+          className="header-menu-btn"
+          onClick={onToggleMenu}
+          aria-label={menuOpen ? 'Collapse the tools menu to icons' : 'Expand the tools menu'}
+          aria-expanded={menuOpen}
+          aria-controls="tools-sidebar"
+          title={menuOpen ? 'Collapse menu' : 'Expand menu'}
+          id="menu-toggle-btn"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
         <div className="header-logo">
           <img src="/oxbow_intellect_logo.jpeg" alt="Oxbow Intellect" />
         </div>
         <div className="header-title-block">
           <span className="header-breadcrumb">ADMIN · DOCUMENTS</span>
-          <h1 className="header-title">Sign a PDF</h1>
+          <h1 className="header-title">{title}</h1>
         </div>
       </div>
 

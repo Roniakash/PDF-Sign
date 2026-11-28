@@ -6,12 +6,21 @@ interface GenerateCardProps {
   signedPdfUrl: string | null
   signedFileName: string
   onGenerate: () => void
+  hasPdf: boolean
+  hasSignature: boolean
+  backendOnline: boolean | null
 }
 
 const GenerateIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="12" cy="12" r="10" />
     <polyline points="12 8 12 12 14 14" />
+  </svg>
+)
+
+const CheckIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="20 6 9 17 4 12" />
   </svg>
 )
 
@@ -29,7 +38,16 @@ export const GenerateCard: React.FC<GenerateCardProps> = ({
   signedPdfUrl,
   signedFileName,
   onGenerate,
+  hasPdf,
+  hasSignature,
+  backendOnline,
 }) => {
+  const checklist = [
+    { label: 'PDF added', done: hasPdf },
+    { label: 'Signature selected', done: hasSignature },
+    { label: 'Server connected', done: backendOnline === true },
+  ]
+
   return (
     <div className="card">
       <div className="card-header">
@@ -37,6 +55,16 @@ export const GenerateCard: React.FC<GenerateCardProps> = ({
         <h2 className="card-title">Generate & download</h2>
       </div>
 
+      <ul className="gen-checklist" aria-label="Ready to sign">
+        {checklist.map((item) => (
+          <li key={item.label} className={`gen-check ${item.done ? 'done' : ''}`}>
+            <span className="gen-check-icon">{item.done ? <CheckIcon /> : null}</span>
+            {item.label}
+          </li>
+        ))}
+      </ul>
+
+      <div className="card-footer">
       <button
         className="btn btn-primary btn-full"
         onClick={onGenerate}
@@ -63,9 +91,6 @@ export const GenerateCard: React.FC<GenerateCardProps> = ({
         </div>
       )}
 
-      {!canGenerate && !isGenerating && (
-        <p className="generate-hint">Add a PDF and a signature first.</p>
-      )}
 
       {signedPdfUrl && !isGenerating && (
         <>
@@ -85,6 +110,7 @@ export const GenerateCard: React.FC<GenerateCardProps> = ({
           </p>
         </>
       )}
+      </div>
     </div>
   )
 }

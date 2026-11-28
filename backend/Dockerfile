@@ -7,10 +7,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies required by PyMuPDF
+# Install system dependencies required by PyMuPDF, plus LibreOffice,
+# which converts Word / Excel / PowerPoint files to PDF
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1 \
         libglib2.0-0 \
+        libreoffice-writer \
+        libreoffice-calc \
+        libreoffice-impress \
+        fonts-liberation \
+        fonts-dejavu \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first (layer cache)

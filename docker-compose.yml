@@ -12,9 +12,12 @@ services:
       - "8012:8012"
     environment:
       - PYTHONUNBUFFERED=1
+      - SIGNATURE_DIR=/app/signatures
     volumes:
       # Hot-reload in development: mount source into container
       - ./backend:/app
+      # Saved signatures are stored in frontend/public/signature on the host
+      - ./frontend/public/signature:/app/signatures
     networks:
       - pdf_net
 
