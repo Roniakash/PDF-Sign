@@ -1,0 +1,11 @@
+# Never copy secrets, user data or local clutter into the Docker image.
+# (docker-compose mounts ./backend at runtime, so the app still sees .env and data/.)
+.env
+.env.*
+data/
+signatures/
+temp/
+venv/
+.venv/
+**/__pycache__/
+*.pyc

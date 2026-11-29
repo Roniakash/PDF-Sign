@@ -2,6 +2,9 @@ fastapi==0.115.0
 uvicorn[standard]==0.30.6
 pymupdf==1.24.10
 python-multipart==0.0.12
+# Newer NumPy releases need x86-64-v2 CPU instructions, which the production server does not have
+numpy==2.2.6
+opencv-python-headless==4.11.0.86  # used by pdf2docx; kept to a release of the same age for the same reason
 # Convert from PDF
 pdf2docx==0.5.8        # PDF -> Word; newer releases need a newer PyMuPDF than the one pinned above
 openpyxl==3.1.5        # PDF -> Excel

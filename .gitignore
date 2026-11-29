@@ -24,9 +24,6 @@ frontend/dist-ssr/
 frontend/.env.local
 frontend/.env.*.local
 
-# ── Docker ────────────────────────────────────────────────────────────────────
-.dockerignore
-
 # ── Editor / OS ───────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
