@@ -430,7 +430,7 @@ def _record_password_change(user: dict, ip: str, user_agent: str) -> None:
     except users.UserError as exc:
         print(f"Could not log password change: {exc}")
     try:
-        mailer.send_password_changed(user["email"], user["name"], when, device, ip)
+        mailer.send_password_changed(user["email"], user["name"], when, device)
     except mailer.MailError as exc:
         print(f"Could not send password changed email: {exc}")
 

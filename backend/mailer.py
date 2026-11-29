@@ -348,10 +348,10 @@ def send_reset_code(to: str, name: str, code: str, minutes: int) -> None:
     send_mail(to, f"Your {app_name} password reset code", text, html)
 
 
-def send_password_changed(to: str, name: str, when: str, device: str, ip: str) -> None:
+def send_password_changed(to: str, name: str, when: str, device: str) -> None:
     """Confirm a password change and say when and on what device it was made, so the owner notices one that was not theirs."""
     app_name = _setting("APP_NAME", "PDFMitro")
-    details = [("Time", when), ("Device", device), ("IP address", ip or "Not available")]
+    details = [("Time", when), ("Device", device)]
     done = f"The password for your {app_name} account was changed. You can now log in with your new password."
     devices = "For your security, you have been logged out on all devices."
     warn = 'If you did not make this change, reset your password now with "Forgot password?" and reply to this email.'
