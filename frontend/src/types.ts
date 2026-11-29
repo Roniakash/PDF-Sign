@@ -1,9 +1,17 @@
 // Shared TypeScript types for PDF Signer
 
-/** A signature stored in frontend/public/signature */
+/** A signature saved in the logged-in user's account */
 export interface SavedSignature {
   name: string
   filename: string
+}
+
+/** A registered user */
+export interface User {
+  id: string
+  name: string
+  email: string
+  phone: string
 }
 
 /** Signature box in points on the displayed page (x, y = top-left corner) */

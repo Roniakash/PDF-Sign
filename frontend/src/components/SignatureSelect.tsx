@@ -1,9 +1,10 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
-import { signatureImageUrl } from '../api'
 import type { SavedSignature } from '../types'
 
 interface SignatureSelectProps {
   signatures: SavedSignature[]
+  /** Loaded image of each signature, by filename (missing while it is still loading) */
+  images: Record<string, string>
   value: string | null // selected filename
   onChange: (sig: SavedSignature) => void
   loading?: boolean
@@ -22,7 +23,7 @@ const CheckIcon = () => (
 )
 
 /** Custom dropdown: each option shows a small preview of the signature and its name. */
-export const SignatureSelect: React.FC<SignatureSelectProps> = ({ signatures, value, onChange, loading = false }) => {
+export const SignatureSelect: React.FC<SignatureSelectProps> = ({ signatures, images, value, onChange, loading = false }) => {
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -116,7 +117,7 @@ export const SignatureSelect: React.FC<SignatureSelectProps> = ({ signatures, va
         {selected ? (
           <>
             <span className="sig-dd-thumb">
-              <img src={signatureImageUrl(selected.filename)} alt="" />
+              {images[selected.filename] && <img src={images[selected.filename]} alt="" />}
             </span>
             <span className="sig-dd-value">{loading ? 'Loading…' : selected.name}</span>
           </>
@@ -144,7 +145,7 @@ export const SignatureSelect: React.FC<SignatureSelectProps> = ({ signatures, va
                 onClick={() => choose(sig)}
               >
                 <span className="sig-dd-thumb">
-                  <img src={signatureImageUrl(sig.filename)} alt="" loading="lazy" />
+                  {images[sig.filename] && <img src={images[sig.filename]} alt="" />}
                 </span>
                 <span className="sig-dd-option-name">{sig.name}</span>
                 {isSelected && (

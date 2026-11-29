@@ -31,4 +31,6 @@ RUN mkdir -p /app/temp
 
 EXPOSE 8012
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8012", "--reload"]
+# Several worker processes share the load (set WEB_CONCURRENCY to roughly the number of CPU cores).
+# For hot-reload while developing, override the command: see docker-compose.yml.
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port 8012 --workers ${WEB_CONCURRENCY:-4}"]

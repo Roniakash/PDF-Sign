@@ -1,17 +1,19 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Header } from './components/Header'
 import { Sidebar } from './components/Sidebar'
 import { ToastContainer } from './components/ToastContainer'
+import { AuthModal } from './components/AuthModal'
 import { SignPdfPage } from './pages/SignPdfPage'
 import { MergePdfsPage } from './pages/MergePdfsPage'
 import { CompressPdfPage } from './pages/CompressPdfPage'
 import { ConvertToPdfPage } from './pages/ConvertToPdfPage'
 import { ConvertFromPdfPage } from './pages/ConvertFromPdfPage'
 import { HomePage } from './pages/HomePage'
-import { healthCheck } from './api'
+import { healthCheck, logoutUser, restoreUser } from './api'
+import { AuthContext, type AuthMode } from './auth'
 import { HOME_PATH, HOME_TITLE, MODULES } from './modules'
 import { navClick, navigate, usePath } from './router'
-import type { Toast } from './types'
+import type { Toast, User } from './types'
 import type { ToolPageProps } from './usePdfResult'
 
 function formatDate(d: Date): string {
@@ -46,7 +48,7 @@ export default function App() {
   }, [active, path])
 
   useEffect(() => {
-    document.title = active ? `${title} · Oxbow PDF Tools` : 'Oxbow PDF Tools'
+    document.title = active ? `${title} · PDFMitro` : 'PDFMitro'
   }, [active, title])
 
   // Tools menu: shown on the home page, closed when a tool is open.
@@ -76,13 +78,32 @@ export default function App() {
     })
   }, [addToast])
 
+  // Account: guests can use every tool; logging in adds saved signatures
+  const [user, setUser] = useState<User | null>(null)
+  const [authMode, setAuthMode] = useState<AuthMode | null>(null) // open dialog, if any
+
+  // Stay logged in across page reloads
+  useEffect(() => {
+    restoreUser().then(setUser)
+  }, [])
+
+  const openAuth = useCallback((mode: AuthMode = 'login') => setAuthMode(mode), [])
+  const auth = useMemo(() => ({ user, openAuth }), [user, openAuth])
+
+  const handleLogout = () => {
+    logoutUser()
+    setUser(null)
+    addToast('You are logged out.', 'info')
+  }
+
   return (
-    <>
+    <AuthContext.Provider value={auth}>
       <Header
         today={formatDate(new Date())}
         title={title}
         menuOpen={menuOpen}
         onToggleMenu={() => setMenuOverride({ path, open: !menuOpen })}
+        onLogout={handleLogout}
       />
 
       {/* Backend offline banner */}
@@ -126,13 +147,25 @@ export default function App() {
           </main>
 
           <footer className="app-footer">
-            <span>PDF Signer · Powered by</span>
+            <span>PDFMitro · Powered by</span>
             <img src="/oxbow_intellect_logo.jpeg" alt="Oxbow Intellect" className="app-footer-logo" />
           </footer>
         </div>
       </div>
 
+      {authMode && (
+        <AuthModal
+          initialMode={authMode}
+          onClose={() => setAuthMode(null)}
+          onAuthenticated={(u, mode) => {
+            setUser(u)
+            setAuthMode(null)
+            addToast(mode === 'register' ? `Account created. Welcome, ${u.name}!` : `Welcome back, ${u.name}!`, 'success')
+          }}
+        />
+      )}
+
       <ToastContainer toasts={toasts} onRemove={removeToast} />
-    </>
+    </AuthContext.Provider>
   )
 }

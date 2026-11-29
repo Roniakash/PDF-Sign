@@ -105,7 +105,7 @@ export const GenerateCard: React.FC<GenerateCardProps> = ({
             <DownloadIcon />
             Download signed PDF
           </a>
-          <p className="generate-hint" style={{ color: '#16a34a', fontWeight: 500 }}>
+          <p className="generate-hint" style={{ color: 'var(--success-text)', fontWeight: 500 }}>
             Your signed document is ready!
           </p>
         </>

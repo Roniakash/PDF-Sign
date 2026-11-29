@@ -11,7 +11,7 @@ export interface ModuleDef {
 
 /** Home page listing every tool */
 export const HOME_PATH = '/'
-export const HOME_TITLE = 'PDF Tools'
+export const HOME_TITLE = 'PDFMitro'
 
 export const MODULES: ModuleDef[] = [
   {

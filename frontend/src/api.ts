@@ -1,9 +1,107 @@
 import axios from 'axios'
-import type { PagePositions, PagePreview, SavedSignature } from './types'
+import type { PagePositions, PagePreview, SavedSignature, User } from './types'
 
 // Dev: talk to the local backend directly. Production build: go through the
 // nginx proxy (/api/ -> backend container), so it works on any host.
 const BASE = import.meta.env.DEV ? 'http://localhost:8000' : '/api'
+
+// ── Accounts ─────────────────────────────────────────────────────────────────
+// The login token is kept in localStorage so a refresh keeps you logged in,
+// and is sent with every request; only the saved-signature endpoints need it.
+const TOKEN_KEY = 'oxbow_pdf_token'
+
+function readToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY)
+  } catch {
+    return null // storage blocked: stay logged out
+  }
+}
+
+function storeToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    /* storage blocked: the login lasts until the page is reloaded */
+  }
+}
+
+let authToken = readToken()
+
+axios.interceptors.request.use((config) => {
+  if (authToken) config.headers.set('Authorization', `Bearer ${authToken}`)
+  return config
+})
+
+function startSession(data: { token: string; user: User }): User {
+  authToken = data.token
+  storeToken(data.token)
+  return data.user
+}
+
+/** What the server says after emailing a verification code. */
+export interface CodeSent {
+  email: string
+  expires_in: number // seconds the code stays valid
+  resend_in: number // seconds until another code can be requested
+}
+
+/** Registration step 1: check the details and email a verification code. No account exists yet. */
+export async function startRegistration(details: {
+  name: string
+  email: string
+  phone: string
+  password: string
+}): Promise<CodeSent> {
+  const res = await axios.post(BASE + '/auth/register', details)
+  return res.data
+}
+
+/** Whether an account already uses this email / phone number (checked while the form is filled in). */
+export async function checkRegistration(details: {
+  email?: string
+  phone?: string
+}): Promise<{ email_taken: boolean; phone_taken: boolean }> {
+  const res = await axios.post(BASE + '/auth/register/check', details)
+  return res.data
+}
+
+/** Email a new verification code for a registration that is waiting. */
+export async function resendRegistrationCode(email: string): Promise<CodeSent> {
+  const res = await axios.post(BASE + '/auth/register/resend', { email })
+  return res.data
+}
+
+/** Registration step 2: confirm the emailed code. This creates the account and logs in. */
+export async function verifyRegistration(email: string, code: string): Promise<User> {
+  const res = await axios.post(BASE + '/auth/register/verify', { email, code })
+  return startSession(res.data)
+}
+
+/** Log in to an existing account. */
+export async function loginUser(email: string, password: string): Promise<User> {
+  const res = await axios.post(`${BASE}/auth/login`, { email, password })
+  return startSession(res.data)
+}
+
+export function logoutUser(): void {
+  authToken = null
+  storeToken(null)
+}
+
+/** The user from a previous visit, or null when not logged in (or the login expired). */
+export async function restoreUser(): Promise<User | null> {
+  if (!authToken) return null
+  try {
+    const res = await axios.get(`${BASE}/auth/me`)
+    return res.data
+  } catch (err) {
+    // Forget the token only if the server rejected it, not when the server is unreachable
+    if ((err as { response?: { status?: number } })?.response?.status === 401) logoutUser()
+    return null
+  }
+}
 
 /** Render a PDF page as a base64 PNG image. */
 export async function previewPdfPage(
@@ -43,24 +141,26 @@ export async function signPdf(
   return res.data
 }
 
-/** List saved signatures, newest first. */
+// Saved signatures belong to the logged-in user; these calls fail with 401 otherwise.
+
+/** List the user's saved signatures, newest first. */
 export async function listSignatures(): Promise<SavedSignature[]> {
   const res = await axios.get(`${BASE}/signatures`)
   return res.data
 }
 
-/** URL of a saved signature image (for <img src>). */
-export function signatureImageUrl(filename: string): string {
-  return `${BASE}/signatures/${encodeURIComponent(filename)}`
-}
-
-/** Download a saved signature image as a Blob, ready to send to /sign-pdf. */
+/**
+ * Download a saved signature image as a Blob, ready to send to /sign-pdf.
+ * (The image needs the login token, so it can't be loaded by a plain <img src>.)
+ */
 export async function getSignatureBlob(filename: string): Promise<Blob> {
-  const res = await axios.get(signatureImageUrl(filename), { responseType: 'blob' })
+  const res = await axios.get(`${BASE}/signatures/${encodeURIComponent(filename)}`, {
+    responseType: 'blob',
+  })
   return res.data
 }
 
-/** Store a new signature under a unique name. */
+/** Store a new signature in the user's account, under a name unique to them. */
 export async function saveSignature(name: string, file: File): Promise<SavedSignature> {
   const form = new FormData()
   form.append('name', name)

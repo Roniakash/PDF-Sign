@@ -1,0 +1,12 @@
+# Pyrefly (the editor's Python type checker).
+# The backend's modules import each other by plain name ("import users"), because
+# the server is started from inside backend/. Tell the checker to look there, and
+# to use the backend's virtual environment for installed packages.
+project-includes = ["backend"]
+project-excludes = ["**/venv", "**/__pycache__", "**/node_modules"]
+search-path = ["backend"]
+python-interpreter-path = "backend/venv/Scripts/python.exe"
+
+[errors]
+# Some libraries (openpyxl) ship without type information; that is not a problem in our code.
+untyped-import = false

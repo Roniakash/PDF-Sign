@@ -43,3 +43,9 @@ npm-debug.log*
 # ── Saved signatures (user data, created at runtime) ──────────────────────────
 frontend/public/signature/*
 !frontend/public/signature/.gitkeep
+
+# ── Accounts and per-user signatures (user data, created at runtime) ─────────
+backend/data/
+
+# ── Backend settings (contains the mail password) ────────────────────────────
+backend/.env

@@ -7,13 +7,42 @@ import base64
 from pathlib import Path
 
 import fitz  # PyMuPDF
-from fastapi import FastAPI, File, Form, UploadFile, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel
 
+import mailer
 import pdf_tools
+import users
 
-app = FastAPI(title="PDF Signature API", version="1.0.0")
+app = FastAPI(title="PDFMitro API", version="1.0.0")
+
+# Largest request body accepted, so one oversized upload cannot exhaust the server's memory.
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "100"))
+
+
+class UploadLimit:
+    """Turn away requests whose declared size is over the limit, before reading any of the body."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            length = dict(scope["headers"]).get(b"content-length", b"")
+            if length.isdigit() and int(length) > MAX_UPLOAD_MB * 1024 * 1024:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"That upload is too large. The limit is {MAX_UPLOAD_MB} MB in total."},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+# Added before CORS so that CORS wraps it and the browser can read the error message.
+app.add_middleware(UploadLimit)
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,15 +56,10 @@ app.add_middleware(
 TEMP_DIR = Path("temp")
 TEMP_DIR.mkdir(exist_ok=True)
 
-# Saved signatures live in frontend/public/signature.
-# Locally that is resolved relative to this file; in Docker the folder is
-# mounted into the container and SIGNATURE_DIR points at it.
-SIGNATURE_DIR = Path(
-    os.environ.get(
-        "SIGNATURE_DIR",
-        Path(__file__).resolve().parent.parent / "frontend" / "public" / "signature",
-    )
-)
+# Saved signatures live in data/signatures/<user id>/, one folder per account,
+# next to data/users.xlsx. They are only ever served through the API below,
+# to the logged-in user who owns them.
+SIGNATURE_DIR = Path(os.environ.get("SIGNATURE_DIR", users.DATA_DIR / "signatures"))
 SIGNATURE_DIR.mkdir(parents=True, exist_ok=True)
 
 SIGNATURE_EXTS = {"png", "jpg", "jpeg"}  # PyMuPDF cannot read WebP
@@ -85,7 +109,7 @@ def place_signature_at(
     visible = fitz.Rect(x, y, x + width, y + height)
     # insert_image works in unrotated page space; convert, and turn the
     # image with the page so it still reads upright on rotated pages.
-    page.insert_image(visible * page.derotation_matrix, stream=signature, rotate=page.rotation)
+    page.insert_image(visible * page.derotation_matrix, stream=signature, rotate=page.rotation)  # pyrefly: ignore[missing-attribute]  (PyMuPDF adds this method at import time)
 
 
 def add_signature_to_pdf(
@@ -147,7 +171,7 @@ def add_signature_to_pdf(
 async def health():
     return {
         "status": "ok",
-        "message": "PDF Signature API is running",
+        "message": "PDFMitro API is running",
         "signature_settings": {
             "sig_width":  SIG_WIDTH,
             "sig_height": SIG_HEIGHT,
@@ -159,8 +183,10 @@ async def health():
 
 
 
+# Plain (non-async) endpoints: FastAPI runs them in worker threads, so signing or
+# rendering a large PDF does not hold up everyone else's requests.
 @app.post("/sign-pdf")
-async def sign_pdf(
+def sign_pdf(
     pdf: UploadFile = File(..., description="Input PDF file"),
     signature: UploadFile = File(..., description="Signature image (PNG/JPG)"),
     positions: str = Form(
@@ -202,8 +228,8 @@ async def sign_pdf(
             detail="Signature must be an image file (PNG, JPG, WEBP, etc.).",
         )
 
-    pdf_bytes = await pdf.read()
-    signature_bytes = await signature.read()
+    pdf_bytes = pdf.file.read()
+    signature_bytes = signature.file.read()
 
     try:
         signed_bytes = add_signature_to_pdf(pdf_bytes, signature_bytes, page_positions)
@@ -221,13 +247,13 @@ async def sign_pdf(
 
 
 @app.post("/preview-pdf")
-async def preview_pdf(
+def preview_pdf(
     pdf: UploadFile = File(..., description="PDF to preview"),
     page_number: int = Form(0, description="Zero-based page index to render"),
     dpi: int = Form(150, description="Render DPI"),
 ):
     """Render a single PDF page as a base64 PNG for preview."""
-    pdf_bytes = await pdf.read()
+    pdf_bytes = pdf.file.read()
 
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -259,36 +285,171 @@ async def preview_pdf(
     }
 
 
-# ── Saved signatures ──────────────────────────────────────────────────────────
-def _saved_signature_files() -> list[Path]:
+# ── Accounts ──────────────────────────────────────────────────────────────────
+# Plain (non-async) endpoints: password hashing is slow on purpose, so it runs
+# in a worker thread.
+class RegisterBody(BaseModel):
+    name: str
+    email: str
+    phone: str
+    password: str
+
+
+class LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+class CheckBody(BaseModel):
+    email: str = ""
+    phone: str = ""
+
+
+class VerifyBody(BaseModel):
+    email: str
+    code: str
+
+
+class ResendBody(BaseModel):
+    email: str
+
+
+def current_user(authorization: str | None = Header(None)) -> dict:
+    """The logged-in user, from the "Authorization: Bearer <token>" header."""
+    scheme, _, token = (authorization or "").partition(" ")
+    user = users.user_from_token(token.strip()) if scheme.lower() == "bearer" else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="Log in to use saved signatures.")
+    return user
+
+
+def _session(user: dict) -> dict:
+    return {"token": users.make_token(user), "user": users.public(user)}
+
+
+def _email_code(pending: dict, code: str) -> None:
+    try:
+        mailer.send_otp(pending["email"], pending["name"], code, users.OTP_MINUTES)
+    except mailer.MailError as exc:
+        print(f"Could not send verification email: {exc}")
+        raise HTTPException(
+            status_code=502,
+            detail="We could not send the verification email. Check the address and try again.",
+        )
+
+
+def _code_sent(pending: dict) -> dict:
+    return {
+        "email": pending["email"],
+        "expires_in": users.OTP_MINUTES * 60,
+        "resend_in": users.OTP_RESEND_SECONDS,
+    }
+
+
+@app.post("/auth/register/check")
+def check_registration(body: CheckBody):
+    """Whether the email / phone number is already registered, so the form can say so before it is sent."""
+    return users.taken(body.email, body.phone)
+
+
+@app.post("/auth/register", status_code=202)
+def register(body: RegisterBody):
+    """Step 1: check the details and email a verification code. No account exists yet."""
+    try:
+        pending, code = users.start_registration(body.name, body.email, body.phone, body.password)
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    if code is not None:
+        try:
+            _email_code(pending, code)
+        except HTTPException:
+            users.cancel_registration(pending["email"])
+            raise
+    return _code_sent(pending)
+
+
+@app.post("/auth/register/resend", status_code=202)
+def resend_code(body: ResendBody):
+    """Email a new code for a registration that is waiting to be verified."""
+    try:
+        pending, code = users.new_code(body.email)
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    _email_code(pending, code)
+    return _code_sent(pending)
+
+
+def _email_welcome(user: dict) -> None:
+    try:
+        mailer.send_welcome(user["email"], user["name"])
+    except mailer.MailError as exc:
+        # The account already exists; a missing welcome email must not undo that.
+        print(f"Could not send welcome email: {exc}")
+
+
+@app.post("/auth/register/verify", status_code=201)
+def verify_registration(body: VerifyBody, background: BackgroundTasks):
+    """Step 2: the emailed code is correct, so create the account, log in, and email a welcome."""
+    try:
+        user = users.finish_registration(body.email, body.code)
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    background.add_task(_email_welcome, user)  # sent after the response, so sign-up is not kept waiting
+    return _session(user)
+
+
+@app.post("/auth/login")
+def login(body: LoginBody):
+    try:
+        return _session(users.authenticate(body.email, body.password))
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@app.get("/auth/me")
+def me(user: dict = Depends(current_user)):
+    """Who the stored token belongs to (401 if it is no longer valid)."""
+    return users.public(user)
+
+
+# ── Saved signatures (one private set per account) ────────────────────────────
+def _user_signature_dir(user: dict) -> Path:
+    return SIGNATURE_DIR / user["id"]
+
+
+def _saved_signature_files(user: dict) -> list[Path]:
+    folder = _user_signature_dir(user)
+    if not folder.is_dir():
+        return []
     return [
-        f for f in SIGNATURE_DIR.iterdir()
+        f for f in folder.iterdir()
         if f.is_file() and f.suffix.lower().lstrip(".") in SIGNATURE_EXTS
     ]
 
 
 @app.get("/signatures")
-async def list_signatures():
-    """List saved signatures, newest first."""
-    files = sorted(_saved_signature_files(), key=lambda f: f.stat().st_mtime, reverse=True)
+def list_signatures(user: dict = Depends(current_user)):
+    """List the logged-in user's saved signatures, newest first."""
+    files = sorted(_saved_signature_files(user), key=lambda f: f.stat().st_mtime, reverse=True)
     return [{"name": f.stem, "filename": f.name} for f in files]
 
 
 @app.get("/signatures/{filename}")
-async def get_signature(filename: str):
-    """Return one saved signature image."""
-    match = next((f for f in _saved_signature_files() if f.name == filename), None)
+def get_signature(filename: str, user: dict = Depends(current_user)):
+    """Return one of the logged-in user's saved signature images."""
+    match = next((f for f in _saved_signature_files(user) if f.name == filename), None)
     if match is None:
         raise HTTPException(status_code=404, detail="Signature not found.")
-    return FileResponse(match, headers={"Cache-Control": "no-cache"})
+    return FileResponse(match, headers={"Cache-Control": "private, no-cache"})
 
 
 @app.post("/signatures", status_code=201)
-async def save_signature(
-    name: str = Form(..., description="Unique signature name"),
+def save_signature(
+    name: str = Form(..., description="Signature name, unique within the account"),
     signature: UploadFile = File(..., description="Signature image (PNG/JPG)"),
+    user: dict = Depends(current_user),
 ):
-    """Store a new signature image under a unique, user-chosen name."""
+    """Store a new signature image in the logged-in user's account."""
     name = name.strip()
     if not SIGNATURE_NAME_RE.match(name):
         raise HTTPException(
@@ -303,16 +464,18 @@ async def save_signature(
         ext = "jpg"
 
     # Names are unique regardless of case or file extension.
-    if any(f.stem.lower() == name.lower() for f in _saved_signature_files()):
+    if any(f.stem.lower() == name.lower() for f in _saved_signature_files(user)):
         raise HTTPException(status_code=409, detail=f'A signature named "{name}" already exists.')
 
-    data = await signature.read()
+    data = signature.file.read()
     try:
         fitz.Pixmap(data)  # make sure it really is an image PyMuPDF can place
     except Exception:
         raise HTTPException(status_code=400, detail="The file is not a readable image.")
 
-    path = SIGNATURE_DIR / f"{name}.{ext}"
+    folder = _user_signature_dir(user)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.{ext}"
     try:
         with open(path, "xb") as fh:  # "x" never overwrites an existing file
             fh.write(data)

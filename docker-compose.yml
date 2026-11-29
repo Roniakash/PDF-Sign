@@ -12,12 +12,19 @@ services:
       - "8012:8012"
     environment:
       - PYTHONUNBUFFERED=1
-      - SIGNATURE_DIR=/app/signatures
+      # Server processes handling requests in parallel: about one per CPU core
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-4}
+      # Largest upload accepted, in MB (keep in step with client_max_body_size in frontend/nginx.conf)
+      - MAX_UPLOAD_MB=100
+      # Signs login tokens. Set your own long random value in production;
+      # if unset, one is generated and kept in backend/data/secret.key.
+      - AUTH_SECRET=${AUTH_SECRET:-}
     volumes:
-      # Hot-reload in development: mount source into container
+      # The source is mounted into the container. For hot-reload while developing, add:
+      #   command: uvicorn main:app --host 0.0.0.0 --port 8012 --reload
+      # Accounts (data/users.xlsx) and each user's saved signatures
+      # (data/signatures/) live in backend/data on the host, so they survive rebuilds.
       - ./backend:/app
-      # Saved signatures are stored in frontend/public/signature on the host
-      - ./frontend/public/signature:/app/signatures
     networks:
       - pdf_net
 

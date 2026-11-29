@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { getSignatureBlob, listSignatures, saveSignature, signatureImageUrl } from '../api'
+import { getSignatureBlob, listSignatures, saveSignature } from '../api'
+import { useAuth } from '../auth'
 import type { SavedSignature, ToastType } from '../types'
 import { SignatureSelect } from './SignatureSelect'
 
@@ -34,40 +35,93 @@ const errorMessage = (err: unknown, fallback: string): string => {
 }
 
 export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, onNotify }) => {
-  const [mode, setMode] = useState<Mode>('saved')
+  // Guests can upload and sign; saving and reusing signatures needs an account
+  const { user, openAuth } = useAuth()
+  const userId = user?.id ?? null
 
-  // Saved signatures
+  const [mode, setMode] = useState<Mode>('new')
+
+  // Saved signatures of the logged-in user
   const [saved, setSaved] = useState<SavedSignature[]>([])
-  const [loadingList, setLoadingList] = useState(true)
+  const [images, setImages] = useState<Record<string, string>>({}) // filename -> object URL
+  const [loadingList, setLoadingList] = useState(false)
   const [selected, setSelected] = useState<string | null>(null) // filename
   const [selecting, setSelecting] = useState<string | null>(null)
+  const blobs = useRef(new Map<string, Blob>()) // filename -> downloaded image
+  const imageUrls = useRef<string[]>([]) // object URLs to free when the account changes
 
-  // New signature form
+  // Uploaded signature. It is used for signing straight away, saved or not.
   const [newFile, setNewFile] = useState<File | null>(null)
   const [newPreview, setNewPreview] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
   const [nameError, setNameError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const refreshList = useCallback(async () => {
-    try {
-      const list = await listSignatures()
-      setSaved(list)
-      return list
-    } catch {
-      onNotify('Could not load saved signatures.', 'error')
-      return []
-    } finally {
-      setLoadingList(false)
-    }
-  }, [onNotify])
-
-  // Load saved signatures on mount; start on "Add new" if there are none yet
+  // Latest values, for the account effect below (which must not re-run when they change)
+  const selectedRef = useRef(selected)
+  const newFileRef = useRef(newFile)
   useEffect(() => {
-    refreshList().then((list) => {
-      if (list.length === 0) setMode('new')
-    })
-  }, [refreshList])
+    selectedRef.current = selected
+    newFileRef.current = newFile
+  })
+
+  const rememberImage = (filename: string, blob: Blob) => {
+    const url = URL.createObjectURL(blob)
+    imageUrls.current.push(url)
+    blobs.current.set(filename, blob)
+    setImages((prev) => ({ ...prev, [filename]: url }))
+  }
+
+  // Load the account's signatures on log in; drop them on log out.
+  // The images need the login token, so they are downloaded here instead of by <img src>.
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    const loaded = blobs.current
+    ;(async () => {
+      setLoadingList(true)
+      try {
+        const list = await listSignatures()
+        if (cancelled) return
+        setSaved(list)
+        // Open on the saved list, unless an upload is already in progress
+        if (list.length > 0 && !newFileRef.current) setMode('saved')
+        await Promise.all(
+          list.map(async (sig) => {
+            try {
+              const blob = await getSignatureBlob(sig.filename)
+              if (cancelled) return
+              const url = URL.createObjectURL(blob)
+              imageUrls.current.push(url)
+              loaded.set(sig.filename, blob)
+              setImages((prev) => ({ ...prev, [sig.filename]: url }))
+            } catch {
+              /* no thumbnail; choosing the signature tries the download again */
+            }
+          }),
+        )
+      } catch {
+        if (!cancelled) onNotify('Could not load saved signatures.', 'error')
+      } finally {
+        if (!cancelled) setLoadingList(false)
+      }
+    })()
+
+    return () => {
+      cancelled = true
+      imageUrls.current.forEach((url) => URL.revokeObjectURL(url))
+      imageUrls.current = []
+      loaded.clear()
+      setSaved([])
+      setImages({})
+      setLoadingList(false)
+      // A saved signature must not stay in use after its owner logs out
+      if (selectedRef.current) {
+        setSelected(null)
+        onSignatureReady(null)
+      }
+    }
+  }, [userId, onNotify, onSignatureReady])
 
   // Free the object URL of the local preview when it changes
   useEffect(() => {
@@ -78,11 +132,23 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
 
   const selectedSig = saved.find((s) => s.filename === selected) ?? null
 
+  const resetNewForm = () => {
+    setNewFile(null)
+    setNewPreview(null)
+    setNewName('')
+    setNameError(null)
+  }
+
   const handleSelect = async (sig: SavedSignature) => {
     setSelecting(sig.filename)
     try {
-      const blob = await getSignatureBlob(sig.filename)
+      let blob = blobs.current.get(sig.filename)
+      if (!blob) {
+        blob = await getSignatureBlob(sig.filename)
+        rememberImage(sig.filename, blob)
+      }
       setSelected(sig.filename)
+      resetNewForm()
       onSignatureReady(blob)
     } catch {
       onNotify(`Could not load signature "${sig.name}".`, 'error')
@@ -91,24 +157,24 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
     }
   }
 
-  const clearSelection = () => {
+  const clearSignature = () => {
     setSelected(null)
+    resetNewForm()
     onSignatureReady(null)
   }
 
-  const resetNewForm = () => {
-    setNewFile(null)
-    setNewPreview(null)
-    setNewName('')
-    setNameError(null)
-  }
-
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    const file = acceptedFiles[0]
-    if (!file) return
-    setNewFile(file)
-    setNewPreview(URL.createObjectURL(file))
-  }, [])
+  const onDrop = useCallback(
+    (acceptedFiles: File[]) => {
+      const file = acceptedFiles[0]
+      if (!file) return
+      setNewFile(file)
+      setNewPreview(URL.createObjectURL(file))
+      setNameError(null)
+      setSelected(null)
+      onSignatureReady(file) // ready to sign with: no account or saving needed
+    },
+    [onSignatureReady],
+  )
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -117,7 +183,7 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
   })
 
   const handleSave = async () => {
-    if (!newFile) return
+    if (!newFile || saving) return
     const name = newName.trim()
     if (!NAME_RE.test(name)) {
       setNameError('Use 1–50 letters, numbers, spaces, - or _ (start with a letter or number).')
@@ -132,12 +198,12 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
     setNameError(null)
     try {
       const created = await saveSignature(name, newFile)
-      await refreshList()
-      setSelected(created.filename)
-      onSignatureReady(newFile)
+      rememberImage(created.filename, newFile)
+      setSaved((prev) => [created, ...prev])
+      setSelected(created.filename) // the same image stays in use, now as a saved signature
       resetNewForm()
       setMode('saved')
-      onNotify(`Signature "${created.name}" saved.`, 'success')
+      onNotify(`Signature "${created.name}" saved to your account.`, 'success')
     } catch (err) {
       setNameError(errorMessage(err, 'Could not save the signature.'))
     } finally {
@@ -177,7 +243,17 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
       </div>
 
       {mode === 'saved' ? (
-        loadingList ? (
+        !user ? (
+          <div className="sig-empty">
+            <p className="dropzone-label">Log in to use saved signatures</p>
+            <p className="dropzone-sublabel" style={{ textAlign: 'center' }}>
+              Saved signatures are kept privately in your account. You can still sign without one from “Add new”.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={() => openAuth('login')} id="sig-login-btn">
+              Log in / Register
+            </button>
+          </div>
+        ) : loadingList ? (
           <p className="generate-hint">Loading saved signatures…</p>
         ) : saved.length === 0 ? (
           <div className="sig-empty">
@@ -193,16 +269,17 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
             </label>
             <SignatureSelect
               signatures={saved}
+              images={images}
               value={selecting ?? selected}
               loading={selecting !== null}
               onChange={handleSelect}
             />
 
             {/* Only the selected signature is shown */}
-            {selectedSig && (
+            {selectedSig && images[selectedSig.filename] && (
               <div className="sig-selected-preview">
                 <img
-                  src={signatureImageUrl(selectedSig.filename)}
+                  src={images[selectedSig.filename]}
                   alt={`Signature: ${selectedSig.name}`}
                   className="sig-preview"
                 />
@@ -236,59 +313,64 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSignatureReady, on
             )}
           </div>
 
-          {newFile ? (
+          {!newFile ? (
+            <p className="generate-hint" style={{ marginTop: '0.6rem' }}>
+              {user
+                ? 'Upload an image to sign with it. Name it to save it to your account.'
+                : 'Upload an image to sign with it. No account needed.'}
+            </p>
+          ) : user ? (
             <div className="sig-save-form">
               <label htmlFor="signature-name-input" className="sig-field-label">
-                Signature name
+                Save to your account (optional)
               </label>
-              <input
-                id="signature-name-input"
-                className={`sig-name-input ${nameError ? 'invalid' : ''}`}
-                type="text"
-                placeholder="e.g. Akash Saha"
-                value={newName}
-                maxLength={50}
-                autoFocus
-                onChange={(e) => {
-                  setNewName(e.target.value)
-                  setNameError(null)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSave()
-                }}
-              />
-              {nameError && <p className="sig-field-error">{nameError}</p>}
-              <div className="btn-row" style={{ marginTop: '0.6rem' }}>
+              <div className="btn-row">
+                <input
+                  id="signature-name-input"
+                  className={`sig-name-input ${nameError ? 'invalid' : ''}`}
+                  type="text"
+                  placeholder="Signature name"
+                  value={newName}
+                  maxLength={50}
+                  onChange={(e) => {
+                    setNewName(e.target.value)
+                    setNameError(null)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSave()
+                  }}
+                />
                 <button
                   type="button"
                   className="btn btn-primary"
-                  style={{ flex: 1 }}
                   onClick={handleSave}
                   disabled={saving || newName.trim() === ''}
                   id="save-sig-btn"
                 >
-                  {saving ? 'Saving…' : 'Save & use'}
-                </button>
-                <button type="button" className="btn btn-outline" onClick={resetNewForm} disabled={saving}>
-                  Cancel
+                  {saving ? 'Saving…' : 'Save'}
                 </button>
               </div>
+              {nameError && <p className="sig-field-error">{nameError}</p>}
             </div>
           ) : (
             <p className="generate-hint" style={{ marginTop: '0.6rem' }}>
-              Upload an image, then give it a unique name to save it.
+              Want to reuse this signature next time?{' '}
+              <button type="button" className="link-btn" onClick={() => openAuth('login')}>
+                Log in or register
+              </button>{' '}
+              to save it.
             </p>
           )}
         </>
       )}
 
-      {/* Currently selected signature */}
-      {selectedSig && (
+      {/* Signature currently in use */}
+      {(selectedSig || newFile) && (
         <div className="btn-row" style={{ marginTop: '0.75rem' }}>
           <span className="status-pill success sig-selected-pill" style={{ flex: 1 }}>
-            <CheckIcon /> Using “{selectedSig.name}”
+            <CheckIcon /> {selectedSig ? `Using “${selectedSig.name}”` : 'Using uploaded signature'}
           </span>
-          <button className="btn btn-outline" onClick={clearSelection} id="clear-sig-btn" type="button">
+          <button className="btn btn-outline" onClick={clearSignature} id="clear-sig-btn" type="button">
             Clear
           </button>
         </div>

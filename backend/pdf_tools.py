@@ -90,9 +90,9 @@ def _shrink_images(doc: "fitz.Document", max_dpi: int, quality: int) -> None:
                 pix = fitz.Pixmap(pix, max(int(pix.width * scale), 1), max(int(pix.height * scale), 1), None)
 
             new_data = pix.tobytes("jpeg", jpg_quality=quality)
-            old_size = len(doc.xref_stream_raw(xref))
+            old_size = len(doc.xref_stream_raw(xref))  # pyrefly: ignore[bad-argument-type]
             if len(new_data) < old_size * 0.9:  # only when it is a real saving
-                page.replace_image(xref, stream=new_data)
+                page.replace_image(xref, stream=new_data)  # pyrefly: ignore[missing-attribute]  (PyMuPDF adds this method at import time)
         except Exception:
             continue  # an image we can't process is simply left as it is
 
@@ -207,7 +207,7 @@ def _image_to_pdf(data: bytes, name: str) -> "fitz.Document":
         raise ToolError(f'"{name}" is not a readable image.')
     page_w = A4_LONG if w > h else A4_SHORT
     doc = fitz.open()
-    page = doc.new_page(width=page_w, height=page_w * h / w)
+    page = doc.new_page(width=page_w, height=page_w * h / w)  # pyrefly: ignore[missing-attribute]  (PyMuPDF adds this method at import time)
     page.insert_image(page.rect, stream=data)
     return doc
 
@@ -367,7 +367,7 @@ def pdf_to_xlsx(data: bytes, name: str):
 
     doc = _open_pdf(data, name)
     wb = openpyxl.Workbook()
-    wb.remove(wb.active)
+    wb.remove(wb.active)  # pyrefly: ignore[bad-argument-type]
     tables_found = 0
     for page in doc:
         ws = wb.create_sheet(f"Page {page.number + 1}")
@@ -425,7 +425,7 @@ def pdf_to_pptx(data: bytes, name: str):
     for page in doc:
         slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank layout
         img = page.get_pixmap(dpi=150, alpha=False).tobytes("jpeg", jpg_quality=88)
-        slide.shapes.add_picture(io.BytesIO(img), 0, 0, prs.slide_width, prs.slide_height)
+        slide.shapes.add_picture(io.BytesIO(img), 0, 0, prs.slide_width, prs.slide_height)  # pyrefly: ignore[bad-argument-type]
     doc.close()
     buf = io.BytesIO()
     prs.save(buf)

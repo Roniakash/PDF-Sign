@@ -1,4 +1,4 @@
-# PDF Signer
+# PDFMitro
 
 A full-stack PDF signing app built with **FastAPI (Python)** + **React + TypeScript (Vite)**.
 
@@ -10,6 +10,17 @@ A full-stack PDF signing app built with **FastAPI (Python)** + **React + TypeScr
 - ⚙️ Choose signature position (bottom-left / bottom-right / top-left / top-right) and size
 - 🔍 Live PDF page preview (rendered by PyMuPDF on the backend)
 - ⬇️ Download the signed PDF
+- 👤 Optional accounts: register / log in to save signatures and reuse them (every tool, including signing with an uploaded image, works without an account)
+
+## Accounts and saved signatures
+
+Runtime data lives in `backend/data/` (git-ignored):
+
+Registering takes two steps: the form (name, email, phone, password), then a 6-digit code emailed to the address. The account is created only after the code is verified. The mail settings (`MAIL_*`) are read from `backend/.env`, which is git-ignored because it holds the mail password.
+
+- `users.xlsx`: one row per account (id, name, email, password hash, created date, phone). Passwords are stored only as salted scrypt hashes, never as text. Close the file in Excel before anyone registers, or the write is refused.
+- `signatures/<user id>/`: each account's saved signatures, served only to their owner.
+- `secret.key`: signs login tokens. Set the `AUTH_SECRET` environment variable to use your own instead.
 
 ## Project Structure
 
