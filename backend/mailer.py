@@ -172,8 +172,8 @@ def _layout(app_name: str, preheader: str, badge: str, emoji: str, headline: str
 </html>"""
 
 
-def _otp_html(app_name: str, name: str, code: str, minutes: int) -> str:
-    app_name, name = html_lib.escape(app_name), html_lib.escape(name)
+def _code_panel(code: str, minutes: int) -> str:
+    """The code in digit boxes, with the validity and do-not-share notes."""
     # One cell per digit: reads well and stays intact in every email client
     digits = "".join(
         f'<td align="center" width="46" style="width:46px;height:58px;background-color:#ffffff;border:1.5px solid #d9dcf5;'
@@ -181,10 +181,8 @@ def _otp_html(app_name: str, name: str, code: str, minutes: int) -> str:
         + ('<td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td>' if i < len(code) - 1 else "")
         for i, d in enumerate(code)
     )
-    content = f"""\
-<p {P}>Hi <strong style="color:{INK};">{name}</strong>,</p>
-          <p {P}>Thanks for registering with {app_name}. Enter this one-time code on the registration screen to finish creating your account.</p>
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 18px 0;">
+    return f"""\
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 18px 0;">
             <tr><td align="center" style="background-color:#f4f6fd;border-radius:16px;padding:22px 10px 24px 10px;">
               <div style="{FONT}font-size:11.5px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;color:{MUTED};margin-bottom:14px;">Your verification code</div>
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"><tr>{digits}</tr></table>
@@ -200,6 +198,14 @@ def _otp_html(app_name: str, name: str, code: str, minutes: int) -> str:
               <td valign="top" style="padding:0 0 12px 0;{FONT}font-size:14px;line-height:1.6;color:{BODY};">Never share this code. We will not ask for it by phone or message.</td>
             </tr>
           </table>"""
+
+
+def _otp_html(app_name: str, name: str, code: str, minutes: int) -> str:
+    app_name, name = html_lib.escape(app_name), html_lib.escape(name)
+    content = f"""\
+<p {P}>Hi <strong style="color:{INK};">{name}</strong>,</p>
+          <p {P}>Thanks for registering with {app_name}. Enter this one-time code on the registration screen to finish creating your account.</p>
+          {_code_panel(code, minutes)}"""
     footer = (
         f"You are receiving this email because this address was used to register for {app_name}. "
         "If that was not you, simply ignore it: no account is created without the code."
@@ -312,3 +318,76 @@ def send_welcome(to: str, name: str) -> None:
         f"{app_name} - by Oxbow Intellect\n"
     )
     send_mail(to, f"Welcome to {app_name}: your account is ready", text, _welcome_html(app_name, name, to, app_url))
+
+
+def send_reset_code(to: str, name: str, code: str, minutes: int) -> None:
+    """The code for choosing a new password."""
+    app_name = _setting("APP_NAME", "PDFMitro")
+    intro = f"We received a request to reset your {app_name} password. Enter this one-time code to choose a new one."
+    why = "If you did not ask for this, ignore this email: your password stays the same."
+    text = (
+        f"Hi {name},\n\n{intro}\n\n    {code}\n\n"
+        f"It is valid for {minutes} minutes and can be used once.\n"
+        f"Never share this code. We will not ask for it by phone or message.\n\n"
+        f"{why}\n\n{app_name} - by Oxbow Intellect\n"
+    )
+    app_html, name_html = html_lib.escape(app_name), html_lib.escape(name)
+    html = _layout(
+        app_html,
+        f"Your password reset code is {code}. It is valid for {minutes} minutes.",
+        "Password reset",
+        "&#128273;",
+        "Reset your password",
+        "Use the code below to choose a new one.",
+        f"""\
+<p {P}>Hi <strong style="color:{INK};">{name_html}</strong>,</p>
+          <p {P}>{html_lib.escape(intro)}</p>
+          {_code_panel(code, minutes)}""",
+        why,
+    )
+    send_mail(to, f"Your {app_name} password reset code", text, html)
+
+
+def send_password_changed(to: str, name: str, when: str, device: str, ip: str) -> None:
+    """Confirm a password change and say when and on what device it was made, so the owner notices one that was not theirs."""
+    app_name = _setting("APP_NAME", "PDFMitro")
+    details = [("Time", when), ("Device", device), ("IP address", ip or "Not available")]
+    done = f"The password for your {app_name} account was changed. You can now log in with your new password."
+    devices = "For your security, you have been logged out on all devices."
+    warn = 'If you did not make this change, reset your password now with "Forgot password?" and reply to this email.'
+    listed = "".join(f"  {label}: {value}\n" for label, value in details)
+    text = f"Hi {name},\n\n{done}\n\n{listed}\n{devices}\n\n{warn}\n\n{app_name} - by Oxbow Intellect\n"
+    app_html, name_html = html_lib.escape(app_name), html_lib.escape(name)
+    rows = "".join(
+        f"""
+            <tr>
+              <td valign="top" width="110" style="width:110px;padding:7px 0;{FONT}font-size:13px;line-height:1.5;color:{MUTED};">{label}</td>
+              <td valign="top" style="padding:7px 0;{FONT}font-size:14px;line-height:1.5;font-weight:600;color:{INK};">{html_lib.escape(value)}</td>
+            </tr>"""
+        for label, value in details
+    )
+    html = _layout(
+        app_html,
+        f"Your {app_html} password was changed on {html_lib.escape(when)}.",
+        "Security update",
+        "&#9989;",
+        "Your password was changed",
+        "Your account is secured with your new password.",
+        f"""\
+<p {P}>Hi <strong style="color:{INK};">{name_html}</strong>,</p>
+          <p {P}>{html_lib.escape(done)}</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0 14px 0;">
+            <tr><td style="background-color:#f4f6fd;border-radius:14px;padding:12px 18px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{rows}
+              </table>
+            </td></tr>
+          </table>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px 0;">
+            <tr><td style="background-color:#effaf3;border-left:4px solid #22a45d;border-radius:12px;padding:16px 18px;{FONT}font-size:14px;line-height:1.6;color:{BODY};">{devices}</td></tr>
+          </table>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px 0;">
+            <tr><td style="background-color:#fff7e8;border-left:4px solid #f0a020;border-radius:12px;padding:16px 18px;{FONT}font-size:14px;line-height:1.6;color:{BODY};"><strong style="color:{INK};">Wasn&#39;t you?</strong><br>{html_lib.escape(warn)}</td></tr>
+          </table>""",
+        f"You are receiving this email because the password of your {app_html} account was changed.",
+    )
+    send_mail(to, f"Your {app_name} password was changed", text, html)

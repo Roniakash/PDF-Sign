@@ -18,6 +18,8 @@ Runtime data lives in `backend/data/` (git-ignored):
 
 Registering takes two steps: the form (name, email, phone, password), then a 6-digit code emailed to the address. The account is created only after the code is verified. The mail settings (`MAIL_*`) are read from `backend/.env`, which is git-ignored because it holds the mail password.
 
+Forgotten passwords are reset the same way: email, 6-digit code, new password typed twice, then a confirmation email. Changing the password logs the account out everywhere, and each change is recorded in the `password_changes` sheet of `users.xlsx` with the Indian time, device and IP address.
+
 - `users.xlsx`: one row per account (id, name, email, password hash, created date, phone). Passwords are stored only as salted scrypt hashes, never as text. Close the file in Excel before anyone registers, or the write is refused.
 - `signatures/<user id>/`: each account's saved signatures, served only to their owner.
 - `secret.key`: signs login tokens. Set the `AUTH_SECRET` environment variable to use your own instead.

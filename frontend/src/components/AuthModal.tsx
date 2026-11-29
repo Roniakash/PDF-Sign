@@ -9,7 +9,10 @@ import {
   type CodeSent,
 } from '../api'
 import type { AuthMode } from '../auth'
+import { CODE_LENGTH, isStrongPassword } from '../authRules'
 import type { User } from '../types'
+import { CodeInput, PasswordInput, PasswordRules, Star } from './AuthFields'
+import { ForgotPassword } from './ForgotPassword'
 
 interface AuthModalProps {
   initialMode: AuthMode
@@ -17,40 +20,9 @@ interface AuthModalProps {
   onAuthenticated: (user: User, mode: AuthMode) => void
 }
 
-// Same rules the backend enforces
-const MIN_PASSWORD = 8
-const PASSWORD_RULES: { label: string; test: (p: string) => boolean }[] = [
-  { label: 'Starts with a capital letter', test: (p) => /^\p{Lu}/u.test(p) },
-  { label: 'At least one number', test: (p) => /\d/.test(p) },
-  { label: 'At least one special character (e.g. @ # $ !)', test: (p) => /[^\p{L}\p{N}]/u.test(p) },
-  { label: `At least ${MIN_PASSWORD} characters`, test: (p) => p.length >= MIN_PASSWORD },
-]
 const PHONE_RE = /^\+?[0-9]{7,15}$/ // after spaces, dashes and brackets are removed
 const EMAIL_RE = /^[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
-const CODE_LENGTH = 6
 const cleanPhone = (phone: string) => phone.replace(/[\s().-]/g, '')
-
-const EyeIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" />
-    <circle cx="12" cy="12" r="3" />
-  </svg>
-)
-
-const EyeOffIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2" />
-    <path d="M6.6 6.6A17.3 17.3 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
-    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-    <line x1="3" y1="3" x2="21" y2="21" />
-  </svg>
-)
-
-const Star = () => (
-  <span className="required-star" aria-hidden="true">
-    *
-  </span>
-)
 
 /** Log in / register dialog. Registering is two steps: details, then the code emailed to the address. */
 export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAuthenticated }) => {
@@ -62,7 +34,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
+  const [forgot, setForgot] = useState(false) // the "forgot password" steps are open
+  const [notice, setNotice] = useState<string | null>(null) // good news above the log in form
 
   // Email verification step (set once a code has been emailed)
   const [sent, setSent] = useState<CodeSent | null>(null)
@@ -128,6 +101,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
   const switchMode = (next: AuthMode) => {
     setMode(next)
     setError(null)
+    setNotice(null)
+  }
+
+  const openForgot = () => {
+    setForgot(true)
+    setError(null)
+    setNotice(null)
   }
 
   const fail = async (err: unknown, fallback: string) => {
@@ -158,7 +138,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
       setError('Enter a valid phone number: 7–15 digits, with an optional + country code.')
       return
     }
-    if (!PASSWORD_RULES.every((rule) => rule.test(password))) {
+    if (!isStrongPassword(password)) {
       setError('Your password does not meet all the rules listed under it.')
       return
     }
@@ -238,7 +218,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
         if (e.target === dialogRef.current) onClose()
       }}
     >
-      {sent ? (
+      {forgot ? (
+        <ForgotPassword
+          initialEmail={email}
+          closeButton={closeButton}
+          onBack={() => setForgot(false)}
+          onDone={(resetEmail) => {
+            setForgot(false)
+            setEmail(resetEmail)
+            setPassword('')
+            setNotice('Your password was changed. Log in with your new password.')
+          }}
+        />
+      ) : sent ? (
         /* ── Step 2 of registering: the emailed code ── */
         <form className="auth-form" onSubmit={verify}>
           {closeButton}
@@ -255,18 +247,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
             <label htmlFor="auth-code" className="sig-field-label">
               Verification code <Star />
             </label>
-            <input
+            <CodeInput
               id="auth-code"
-              className="sig-name-input auth-code-input"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={CODE_LENGTH}
-              required
-              autoFocus
               value={code}
-              onChange={(e) => {
-                setCode(e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH))
+              onChange={(value) => {
+                setCode(value)
                 setError(null)
               }}
             />
@@ -340,6 +325,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
               Register
             </button>
           </div>
+
+          {notice && (
+            <p className="auth-notice" role="status">
+              {notice}
+            </p>
+          )}
 
           {isRegister && (
             <div className="auth-field">
@@ -425,41 +416,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode, onClose, onAu
             <label htmlFor="auth-password" className="sig-field-label">
               Password <Star />
             </label>
-            <div className="password-field">
-              <input
-                id="auth-password"
-                className="sig-name-input"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete={isRegister ? 'new-password' : 'current-password'}
-                maxLength={128}
-                required
-                aria-describedby={isRegister ? 'auth-password-rules' : undefined}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword((shown) => !shown)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                aria-pressed={showPassword}
-                title={showPassword ? 'Hide password' : 'Show password'}
-                id="auth-password-toggle"
-              >
-                {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-              </button>
-            </div>
-            {isRegister && (
-              <ul className="auth-rules" id="auth-password-rules">
-                {PASSWORD_RULES.map((rule) => {
-                  const ok = rule.test(password)
-                  return (
-                    <li key={rule.label} className={ok ? 'ok' : ''}>
-                      <span aria-hidden="true">{ok ? '✓' : '•'}</span> {rule.label}
-                    </li>
-                  )
-                })}
-              </ul>
+            <PasswordInput
+              key={mode}
+              id="auth-password"
+              value={password}
+              onChange={setPassword}
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              describedBy={isRegister ? 'auth-password-rules' : undefined}
+            />
+            {isRegister ? (
+              <PasswordRules id="auth-password-rules" password={password} />
+            ) : (
+              <div className="auth-forgot">
+                <button type="button" className="link-btn" onClick={openForgot} id="auth-forgot-btn">
+                  Forgot password?
+                </button>
+              </div>
             )}
           </div>
 

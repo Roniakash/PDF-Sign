@@ -7,11 +7,12 @@ import base64
 from pathlib import Path
 
 import fitz  # PyMuPDF
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, UploadFile, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, Request, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+import clientinfo
 import mailer
 import pdf_tools
 import users
@@ -314,6 +315,12 @@ class ResendBody(BaseModel):
     email: str
 
 
+class ResetBody(BaseModel):
+    email: str
+    ticket: str
+    password: str
+
+
 def current_user(authorization: str | None = Header(None)) -> dict:
     """The logged-in user, from the "Authorization: Bearer <token>" header."""
     scheme, _, token = (authorization or "").partition(" ")
@@ -404,6 +411,63 @@ def login(body: LoginBody):
         return _session(users.authenticate(body.email, body.password))
     except users.UserError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+# ── Forgotten password ────────────────────────────────────────────────────────
+def _email_reset_code(user: dict, code: str) -> None:
+    try:
+        mailer.send_reset_code(user["email"], user["name"], code, users.OTP_MINUTES)
+    except mailer.MailError as exc:
+        print(f"Could not send password reset email: {exc}")
+
+
+def _record_password_change(user: dict, ip: str, user_agent: str) -> None:
+    """After a password change: note when and on what device, in the workbook and in an email to the owner."""
+    when = clientinfo.now_ist()
+    device = clientinfo.device_name(user_agent)
+    try:
+        users.log_password_change(user, when, device, ip)
+    except users.UserError as exc:
+        print(f"Could not log password change: {exc}")
+    try:
+        mailer.send_password_changed(user["email"], user["name"], when, device, ip)
+    except mailer.MailError as exc:
+        print(f"Could not send password changed email: {exc}")
+
+
+@app.post("/auth/password/forgot", status_code=202)
+def forgot_password(body: ResendBody, background: BackgroundTasks):
+    """Step 1 (and "resend"): email a code. The answer is the same whether or not the account exists."""
+    try:
+        user, code = users.start_reset(body.email)
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    if user and code:
+        # After the response, so the time taken does not reveal that the account exists either
+        background.add_task(_email_reset_code, user, code)
+    return _code_sent({"email": body.email.strip().lower()})
+
+
+@app.post("/auth/password/verify")
+def verify_reset_code(body: VerifyBody):
+    """Step 2: the emailed code is correct, so allow one password change."""
+    try:
+        return {"ticket": users.verify_reset(body.email, body.code)}
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@app.post("/auth/password/reset")
+def reset_password(body: ResetBody, request: Request, background: BackgroundTasks):
+    """Step 3: set the new password, then log the change and email a confirmation."""
+    try:
+        user = users.finish_reset(body.email, body.ticket, body.password)
+    except users.UserError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    ip = clientinfo.client_ip(request.client.host if request.client else None, request.headers)
+    # After the response, so writing the log and sending the email do not keep the user waiting
+    background.add_task(_record_password_change, user, ip, request.headers.get("user-agent", ""))
+    return {"status": "ok"}
 
 
 @app.get("/auth/me")

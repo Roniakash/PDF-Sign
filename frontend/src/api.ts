@@ -85,6 +85,23 @@ export async function loginUser(email: string, password: string): Promise<User> 
   return startSession(res.data)
 }
 
+/** Forgotten password, step 1 (and "resend"): email a code. Unknown emails get the same answer. */
+export async function requestPasswordReset(email: string): Promise<CodeSent> {
+  const res = await axios.post(`${BASE}/auth/password/forgot`, { email })
+  return res.data
+}
+
+/** Step 2: check the emailed code. Returns the ticket that allows one password change. */
+export async function verifyPasswordReset(email: string, code: string): Promise<string> {
+  const res = await axios.post(`${BASE}/auth/password/verify`, { email, code })
+  return res.data.ticket
+}
+
+/** Step 3: set the new password. */
+export async function resetPassword(email: string, ticket: string, password: string): Promise<void> {
+  await axios.post(`${BASE}/auth/password/reset`, { email, ticket, password })
+}
+
 export function logoutUser(): void {
   authToken = null
   storeToken(null)

@@ -677,7 +677,23 @@ html::-webkit-scrollbar {
   color: var(--success-text);
 }
 
-.auth-code-input {
+.auth-forgot {
+  margin-top: 6px;
+  text-align: right;
+  font-size: 13px;
+}
+
+.auth-notice {
+  margin-bottom: 0.8rem;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: var(--success-text);
+  background: var(--success-tint);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-md);
+}
+
+.sig-name-input.auth-code-input {
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 22px;
   font-weight: 700;

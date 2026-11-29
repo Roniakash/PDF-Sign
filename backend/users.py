@@ -1,7 +1,8 @@
 """
 User accounts, kept in an Excel workbook (data/users.xlsx).
 
-Columns: id | name | email | password_hash | created_at | phone
+Sheet "users":            id | name | email | password_hash | created_at | phone
+Sheet "password_changes": changed_at (Indian time) | email | name | device | ip_address
 
 Passwords are never written to the sheet: only a salted scrypt hash is stored,
 so opening the workbook does not reveal anyone's password.
@@ -26,12 +27,14 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", Path(__file__).resolve().parent / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 USERS_FILE = DATA_DIR / "users.xlsx"
 SECRET_FILE = DATA_DIR / "secret.key"
+RESETS_FILE = DATA_DIR / "resets.json"  # password resets in progress
 PENDING_FILE = DATA_DIR / "pending.json"  # registrations waiting for their email code
 
 # New columns go at the end, so rows written by older versions still line up.
@@ -103,7 +106,31 @@ def _load_rows() -> list[dict]:
         return list(rows)
 
 
-def _save_rows(rows: list[dict]) -> None:
+LOG_SHEET = "password_changes"
+LOG_HEADERS = ["changed_at", "email", "name", "device", "ip_address"]
+
+
+def _load_log() -> list[list[str]]:
+    """The password-change log rows (without the header)."""
+    if not USERS_FILE.exists():
+        return []
+    wb = load_workbook(USERS_FILE, read_only=True)
+    try:
+        if LOG_SHEET not in wb.sheetnames:
+            return []
+        return [
+            ["" if v is None else str(v) for v in row[: len(LOG_HEADERS)]]
+            for row in wb[LOG_SHEET].iter_rows(min_row=2, values_only=True)
+            if row and row[0]
+        ]
+    finally:
+        wb.close()
+
+
+def _save_rows(rows: list[dict], log: list[list[str]] | None = None) -> None:
+    """Write the whole workbook: the accounts, and the password-change log (kept as it is unless given)."""
+    if log is None:
+        log = _load_log()
     wb = Workbook()
     ws = wb.worksheets[0]
     ws.title = "users"
@@ -112,6 +139,16 @@ def _save_rows(rows: list[dict]) -> None:
         ws.append([user[h] for h in HEADERS])
     for column, width in zip("ABCDEF", (36, 28, 34, 60, 24, 20)):
         ws.column_dimensions[column].width = width
+    log_ws = wb.create_sheet(LOG_SHEET)
+    log_ws.append(LOG_HEADERS)
+    for entry in log:
+        log_ws.append(entry)
+    for column, width in zip("ABCDE", (32, 34, 28, 28, 22)):
+        log_ws.column_dimensions[column].width = width
+    for sheet in (ws, log_ws):
+        sheet.freeze_panes = "A2"
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
     # Write to a side file first so a crash never leaves a half-written workbook.
     tmp = USERS_FILE.with_suffix(".tmp.xlsx")
     try:
@@ -123,6 +160,14 @@ def _save_rows(rows: list[dict]) -> None:
             "The users file is open in another program (close users.xlsx in Excel) and try again.",
             status=503,
         )
+
+
+def log_password_change(user: dict, when: str, device: str, ip: str) -> None:
+    """Add a row to the "password_changes" sheet: when (Indian time), who, and on what device."""
+    # Text that starts with "=" would be read by Excel as a formula
+    entry = [str(v).lstrip("=+@ ") for v in (when, user["email"], user["name"], device, ip or "Not available")]
+    with _exclusive():
+        _save_rows(_load_rows(), _load_log() + [entry])
 
 
 # ── Passwords ─────────────────────────────────────────────────────────────────
@@ -141,6 +186,20 @@ def _check_password(password: str, stored: str) -> bool:
     except ValueError:
         return False
     return hmac.compare_digest(expected, stored)
+
+
+def _require_strong(password: str) -> None:
+    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        raise UserError(f"Password must be {MIN_PASSWORD}-{MAX_PASSWORD} characters long.")
+    if not (
+        password[0].isalpha() and password[0].isupper()
+        and any(ch.isdigit() for ch in password)
+        and any(not ch.isalnum() for ch in password)
+    ):
+        raise UserError(
+            "Password must start with a capital letter and include at least one number "
+            "and one special character."
+        )
 
 
 def public(user: dict) -> dict:
@@ -167,15 +226,15 @@ def _new_code() -> str:
 
 
 @contextmanager
-def _pending_store():
+def _pending_store(path: Path = PENDING_FILE):
     """
-    Lock and load the waiting registrations (expired ones removed), and write
+    Lock and load the waiting registrations (or password resets) (expired ones removed), and write
     them back afterwards if anything changed, including when an error is raised
     (a wrong guess must still count).
     """
     with _exclusive():
         try:
-            waiting = json.loads(PENDING_FILE.read_text(encoding="utf-8"))
+            waiting = json.loads(path.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             waiting = {}
         before = json.dumps(waiting, sort_keys=True)
@@ -187,9 +246,9 @@ def _pending_store():
         finally:
             after = json.dumps(waiting, sort_keys=True)
             if after != before:
-                tmp = PENDING_FILE.with_suffix(".tmp")
+                tmp = path.with_suffix(".tmp")
                 tmp.write_text(after, encoding="utf-8")
-                os.replace(tmp, PENDING_FILE)
+                os.replace(tmp, path)
 
 
 def _clean_phone(phone: str) -> str:
@@ -238,17 +297,7 @@ def start_registration(name: str, email: str, phone: str, password: str) -> tupl
         raise UserError("Enter a valid email address.")
     if not PHONE_RE.match(phone):
         raise UserError("Enter a valid phone number: 7-15 digits, with an optional + country code.")
-    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
-        raise UserError(f"Password must be {MIN_PASSWORD}-{MAX_PASSWORD} characters long.")
-    if not (
-        password[0].isalpha() and password[0].isupper()
-        and any(ch.isdigit() for ch in password)
-        and any(not ch.isalnum() for ch in password)
-    ):
-        raise UserError(
-            "Password must start with a capital letter and include at least one number "
-            "and one special character."
-        )
+    _require_strong(password)
 
     password_hash = _hash_password(password)
     with _pending_store() as waiting:
@@ -341,6 +390,92 @@ def finish_registration(email: str, code: str) -> dict:
     return user
 
 
+# ── Forgotten password: email -> emailed code -> new password ────────────────
+# Unknown addresses go through exactly the same steps (nothing is emailed), so
+# these answers do not reveal who has an account.
+RESET_WINDOW = 3600  # codes per address are counted over this many seconds
+RESET_MAX_CODES = 5  # ... and limited to this many, which also limits guessing
+
+
+def start_reset(email: str) -> tuple[dict | None, str | None]:
+    """Issue a reset code. Returns (user, code) to email, or (None, None) for an unknown address."""
+    email = email.strip().lower()
+    if len(email) > 254 or not EMAIL_RE.match(email):
+        raise UserError("Enter a valid email address.")
+    user = next((u for u in _load_rows() if u["email"].lower() == email), None)
+    with _pending_store(RESETS_FILE) as resets:
+        now = time.time()
+        entry: dict | None = resets.get(email)
+        if entry is None:
+            if len(resets) >= MAX_PENDING:
+                # Make room by dropping the oldest address that has no account
+                unknown = [e for e, r in resets.items() if not r["known"]]
+                if not unknown:
+                    raise UserError("Too many requests right now. Try again in a few minutes.", status=503)
+                del resets[min(unknown, key=lambda e: resets[e]["sent"])]
+            entry = {"expires": now + RESET_WINDOW, "codes": 0, "sent": 0}
+        wait = OTP_RESEND_SECONDS - (now - entry["sent"])
+        if wait > 0:
+            raise UserError(f"Wait {int(wait) + 1} seconds before asking for another code.", status=429)
+        if entry["codes"] >= RESET_MAX_CODES:
+            raise UserError("Too many codes requested for this email. Try again in an hour.", status=429)
+        code = _new_code()
+        entry = {
+            **entry, "known": user is not None, "code": _digest(code), "code_expires": now + OTP_MINUTES * 60,
+            "attempts": 0, "sent": now, "codes": entry["codes"] + 1, "ticket": None,
+        }
+        # The entry must outlive its newest code
+        entry["expires"] = max(entry["expires"], entry["code_expires"])
+        resets[email] = entry
+    return (user, code) if user else (None, None)
+
+
+def verify_reset(email: str, code: str) -> str:
+    """Check the emailed code (which is then used up) and return the ticket that allows one password change."""
+    email = email.strip().lower()
+    code = "".join(code.split())
+    with _pending_store(RESETS_FILE) as resets:
+        entry = resets.get(email)
+        now = time.time()
+        if entry is None or not entry["code"] or entry["code_expires"] < now:
+            raise UserError("This code has expired. Ask for a new one.", status=410)
+        if entry["attempts"] >= OTP_MAX_ATTEMPTS:
+            raise UserError("Too many wrong attempts. Ask for a new code.", status=429)
+        if not entry["known"] or not hmac.compare_digest(entry["code"], _digest(code)):
+            entry["attempts"] += 1
+            left = OTP_MAX_ATTEMPTS - entry["attempts"]
+            if left == 0:
+                raise UserError("Too many wrong attempts. Ask for a new code.", status=429)
+            raise UserError(f"That code is not correct. {left} attempt{'s' if left != 1 else ''} left.")
+        ticket = secrets.token_urlsafe(32)
+        entry.update(code=None, ticket=_digest(ticket), ticket_expires=now + OTP_MINUTES * 60)
+        entry["expires"] = max(entry["expires"], entry["ticket_expires"])
+        return ticket
+
+
+def finish_reset(email: str, ticket: str, password: str) -> dict:
+    """Set the new password. Logins made with the old one stop working (see _sign)."""
+    email = email.strip().lower()
+    _require_strong(password)
+    expired = UserError("This password reset has expired. Start again.", status=410)
+    with _pending_store(RESETS_FILE) as resets:
+        entry = resets.get(email)
+        if (
+            entry is None or not entry["ticket"] or entry["ticket_expires"] < time.time()
+            or not hmac.compare_digest(entry["ticket"], _digest(ticket))
+        ):
+            raise expired
+        # Copies: the cached rows are shared with other requests
+        rows = [dict(u) for u in _load_rows()]
+        user = next((u for u in rows if u["email"].lower() == email), None)
+        if user is None:
+            raise expired
+        user["password_hash"] = _hash_password(password)
+        _save_rows(rows)  # if this fails (file open in Excel) the ticket stays usable
+        entry["ticket"] = None
+    return user
+
+
 def authenticate(email: str, password: str) -> dict:
     email = email.strip().lower()
     user = next((u for u in _load_rows() if u["email"].lower() == email), None)
@@ -376,24 +511,29 @@ def _secret() -> bytes:
     return _secret_cache
 
 
-def _sign(payload: str) -> str:
-    mac = hmac.new(_secret(), payload.encode(), hashlib.sha256).digest()
+def _sign(payload: str, user: dict) -> str:
+    # The password hash is part of what is signed, so changing the password
+    # makes every earlier login invalid.
+    message = f"{payload}.{user['password_hash']}"
+    mac = hmac.new(_secret(), message.encode(), hashlib.sha256).digest()
     return base64.urlsafe_b64encode(mac).decode().rstrip("=")
 
 
 def make_token(user: dict) -> str:
     payload = f"{user['id']}.{int(time.time()) + TOKEN_TTL}"
-    return f"{payload}.{_sign(payload)}"
+    return f"{payload}.{_sign(payload, user)}"
 
 
 def user_from_token(token: str) -> dict | None:
-    """The user a token belongs to, or None if it is forged, expired or the account is gone."""
+    """The user a token belongs to, or None if it is forged, expired, older than a password change, or orphaned."""
     try:
         user_id, expiry, signature = token.split(".")
-        if not hmac.compare_digest(signature, _sign(f"{user_id}.{expiry}")):
-            return None
         if int(expiry) < time.time():
             return None
     except ValueError:
         return None
-    return get_user(user_id)
+    user = get_user(user_id)
+    if user is None:
+        return None
+    expected = _sign(f"{user_id}.{expiry}", user)
+    return user if hmac.compare_digest(signature.encode(), expected.encode()) else None
