@@ -10,6 +10,7 @@ export interface ToolTone {
 export const TOOL_TONES: Record<ModuleDef['icon'], ToolTone> = {
   sign: { tint: '#ECE9FF', accent: '#6C63FF' }, // violet
   merge: { tint: '#DCEBFB', accent: '#2F7FD0' }, // blue
+  reorder: { tint: '#D5F1F4', accent: '#12849A' }, // teal
   compress: { tint: '#D9F2E6', accent: '#1F9D6B' }, // green
   convert: { tint: '#FDE6D8', accent: '#E2672A' }, // orange
   export: { tint: '#FBDDE8', accent: '#D6336C' }, // rose
@@ -65,6 +66,20 @@ const art: Record<ModuleDef['icon'], (c: string) => React.ReactNode> = {
       <Sheet x={174} y={26} w={80} h={130} lines={7}>
         <rect x={174} y={26} width="80" height="12" rx="6" fill={c} />
       </Sheet>
+    </>
+  ),
+  // Three pages, the middle one lifted out to be moved
+  reorder: (c) => (
+    <>
+      <Sheet x={24} y={58} w={70} h={92} lines={4} />
+      <rect x="105" y="58" width="70" height="92" rx="8" fill="none" stroke={c} strokeWidth="2" strokeDasharray="6 5" opacity="0.6" />
+      <Sheet x={186} y={58} w={70} h={92} lines={4} />
+      <g transform="rotate(6 152 84)">
+        <Sheet x={118} y={34} w={70} h={92} lines={4}>
+          <rect x="118" y="34" width="70" height="12" rx="6" fill={c} />
+        </Sheet>
+      </g>
+      <Arrow x={206} y={34} color={c} />
     </>
   ),
   // A big page shrinking to a small one, with size bars

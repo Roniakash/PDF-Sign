@@ -10,6 +10,7 @@ A full-stack PDF signing app built with **FastAPI (Python)** + **React + TypeScr
 - ⚙️ Choose signature position (bottom-left / bottom-right / top-left / top-right) and size
 - 🔍 Live PDF page preview (rendered by PyMuPDF on the backend)
 - ⬇️ Download the signed PDF
+- 🔀 Reorder the pages of a PDF by dragging page thumbnails
 - 👤 Optional accounts: register / log in to save signatures and reuse them (every tool, including signing with an uploaded image, works without an account)
 
 ## Accounts and saved signatures

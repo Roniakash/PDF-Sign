@@ -594,6 +594,58 @@ def merge_pdfs(files: list[UploadFile] = File(..., description="PDFs to join, in
     return _pdf_download(merged, "merged.pdf")
 
 
+@app.post("/page-thumbnails")
+def page_thumbnails(pdf: UploadFile = File(..., description="PDF to draw small page pictures of")):
+    """
+    Stream one JSON object per line: first {"total": n}, then {"image": data URI or null}
+    for each page, so pictures appear as they are drawn and the PDF is uploaded only once.
+    """
+    name = pdf.filename or "document.pdf"
+    if not name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Uploaded file must be a PDF.")
+    try:
+        total, images = pdf_tools.page_thumbnails(pdf.file.read(), name)
+    except pdf_tools.ToolError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to read PDF: {exc}")
+
+    def lines():
+        yield json.dumps({"total": total}) + "\n"
+        for image in images:
+            yield json.dumps({"image": image}) + "\n"
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no"},  # nginx: pass each line on straight away
+    )
+
+
+@app.post("/reorder-pdf-pages")
+def reorder_pdf_pages(
+    pdf: UploadFile = File(..., description="PDF whose pages to rearrange"),
+    order: str = Form(..., description="JSON list of every zero-based page index in its new order, e.g. [2, 0, 1]"),
+):
+    """Rearrange the pages of a PDF."""
+    name = pdf.filename or "document.pdf"
+    if not name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Uploaded file must be a PDF.")
+    try:
+        pages = json.loads(order)
+    except (ValueError, RecursionError):
+        pages = None
+    if not isinstance(pages, list) or any(type(n) is not int for n in pages):
+        raise HTTPException(status_code=400, detail="Invalid page order.")
+    try:
+        result = pdf_tools.reorder_pages(pdf.file.read(), pages, name)
+    except pdf_tools.ToolError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to reorder pages: {exc}")
+    return _pdf_download(result, "reordered.pdf")
+
+
 @app.post("/compress-pdf-size")
 def compress_pdf_size(
     pdf: UploadFile = File(..., description="PDF to make smaller"),

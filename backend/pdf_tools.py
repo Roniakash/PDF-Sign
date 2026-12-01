@@ -1,10 +1,11 @@
 """
-PDF tools used by the API: merge, compress and convert-to-PDF.
+PDF tools used by the API: merge, reorder pages, compress and convert.
 
 Every function takes and returns bytes. Problems the user can fix (wrong file
 type, password-protected PDF, ...) are raised as ToolError with a message that
 is safe to show in the UI.
 """
+import base64
 import io
 import re
 import shutil
@@ -12,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -43,6 +45,48 @@ def merge_pdfs(files: list[tuple[str, bytes]]) -> bytes:
     result = out.tobytes(garbage=3, deflate=True)
     out.close()
     return result
+
+
+# ── Reorder pages ─────────────────────────────────────────────────────────────
+THUMB_SIZE = 360  # pixels, longest side
+
+
+def reorder_pages(data: bytes, order: list[int], name: str = "document.pdf") -> bytes:
+    """Rearrange a PDF's pages. `order` lists every zero-based page index once, in the new order."""
+    doc = _open_pdf(data, name)
+    try:
+        if sorted(order) != list(range(len(doc))):
+            raise ToolError("The new order must list every page of the PDF exactly once.")
+        # Rearranges the pages inside the document, so bookmarks, links and form fields are kept
+        doc.select(order)
+        return doc.tobytes(garbage=3, deflate=True)
+    finally:
+        doc.close()
+
+
+def page_thumbnails(data: bytes, name: str = "document.pdf") -> tuple[int, Iterator[str | None]]:
+    """
+    Page count, and a generator of one small JPEG (data URI) per page.
+    A page that cannot be drawn yields None. The file is checked before this returns.
+    """
+    doc = _open_pdf(data, name)
+    total = len(doc)
+
+    def render() -> Iterator[str | None]:
+        try:
+            for i in range(total):
+                try:
+                    page = doc[i]
+                    scale = THUMB_SIZE / max(page.rect.width, page.rect.height, 1)
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)  # pyrefly: ignore[missing-attribute]  (PyMuPDF adds this method at import time)
+                    image = "data:image/jpeg;base64," + base64.b64encode(pix.tobytes("jpeg", jpg_quality=75)).decode()
+                except Exception:
+                    image = None
+                yield image
+        finally:
+            doc.close()
+
+    return total, render()
 
 
 # ── Compress ──────────────────────────────────────────────────────────────────

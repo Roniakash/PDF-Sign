@@ -3184,3 +3184,270 @@ html::-webkit-scrollbar {
   }
 }
 
+/* ── Reorder pages ── */
+.tool-grid.reorder-layout {
+  align-items: start;
+}
+
+/* Long PDFs scroll; the download card stays in view below the header */
+@media (min-width: 1101px) {
+  .tool-grid.reorder-layout {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 34vw, 520px);
+  }
+
+  .reorder-layout > .reorder-side {
+    position: sticky;
+    top: 96px;
+    max-height: calc(100vh - 112px);
+    overflow-y: auto;
+  }
+
+  .reorder-layout > .reorder-side.has-viewer {
+    height: calc(100vh - 112px);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .reorder-side.has-viewer > .card {
+    flex-shrink: 0;
+    padding: 1rem 1.25rem;
+  }
+
+  .reorder-side.has-viewer > .card .card-header {
+    margin-bottom: 0.6rem;
+  }
+
+  .reorder-side .page-viewer:not(.maximized) {
+    flex: 1 0 260px;
+    min-height: 260px;
+  }
+}
+
+.page-grid {
+  list-style: none;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+}
+
+.page-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  user-select: none;
+}
+
+.page-card.draggable {
+  cursor: grab;
+}
+
+.page-card.draggable:hover {
+  border-color: var(--brand-200);
+}
+
+.page-grid.is-dragging,
+.page-grid.is-dragging .page-card {
+  cursor: grabbing;
+}
+
+.page-card.dragging {
+  border-color: var(--accent-500);
+  background: var(--accent-tint);
+  box-shadow: 0 6px 18px var(--accent-glow);
+}
+
+.page-thumb {
+  position: relative;
+  height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-muted);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.page-thumb img {
+  max-width: calc(100% - 12px);
+  max-height: 168px;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+.page-grip {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  touch-action: none; /* a touch on the grip drags; anywhere else scrolls */
+}
+
+.page-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.page-position {
+  width: 56px;
+  padding: 4px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.page-original {
+  font-size: 11.5px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.page-original.moved {
+  font-weight: 600;
+  color: var(--accent-500);
+}
+
+.page-grid-actions {
+  display: flex;
+  gap: 14px;
+}
+
+@media (max-width: 480px) {
+  .page-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The sticky column has its own stacking order: lift it above the header for full screen */
+.reorder-side:has(.page-viewer.maximized) {
+  z-index: 200;
+}
+
+/* Small screens have no room beside the pages: the zoom button opens the page full screen */
+@media (max-width: 1100px) {
+  .page-viewer:not(.maximized) {
+    display: none;
+  }
+}
+
+.page-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.page-viewer-nav {
+  display: flex;
+  align-items: center;
+}
+
+.page-viewer-nav > span {
+  min-width: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.page-viewer-nav small {
+  font-size: 11px;
+  color: var(--accent-500);
+  white-space: nowrap;
+}
+
+.page-viewer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 16px;
+  overflow: auto;
+  background: var(--bg-muted);
+}
+
+.page-viewer-body:focus-visible {
+  outline: 2px solid var(--accent-500);
+  outline-offset: -2px;
+}
+
+.page-viewer-wait {
+  margin: auto;
+}
+
+.page-viewer-note {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--error-text);
+}
+
+.page-card {
+  cursor: pointer;
+}
+
+.page-card.selected,
+.page-card.draggable.selected:hover {
+  border-color: var(--accent-500);
+  box-shadow: 0 0 0 2px var(--accent-500);
+}
+
+.page-zoom {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+
+.page-zoom:hover {
+  color: var(--accent-500);
+}
+
+/* With a mouse, the buttons appear on hover so they don't cover the page's corners */
+@media (hover: hover) and (pointer: fine) {
+  .page-card:not(:hover, :focus-within, .dragging) :is(.page-zoom, .page-grip) {
+    opacity: 0;
+  }
+}
+
+.page-viewer.maximized .page-viewer-body:focus-visible {
+  outline: none;
+}
+
+.page-viewer .preview-pdf-img {
+  border-radius: 0;
+}

@@ -5,8 +5,8 @@ export interface ModuleDef {
   title: string // page heading
   description: string // short, for tooltips
   summary: string // one sentence, for the home page card
-  icon: 'sign' | 'merge' | 'compress' | 'convert' | 'export'
-  wide?: boolean // uses the full content width (the signing page with its preview)
+  icon: 'sign' | 'merge' | 'reorder' | 'compress' | 'convert' | 'export'
+  wide?: boolean // uses the full content width (tools that show page previews)
 }
 
 /** Home page listing every tool */
@@ -30,6 +30,15 @@ export const MODULES: ModuleDef[] = [
     description: 'Join several PDFs into one',
     summary: 'Join several PDFs into a single file, in the order you choose.',
     icon: 'merge',
+  },
+  {
+    path: '/reorder-pdf-pages',
+    label: 'Reorder pages',
+    title: 'Reorder PDF pages',
+    description: 'Change the order of the pages in a PDF',
+    summary: 'See every page of a PDF and drag the pages into the order you want.',
+    icon: 'reorder',
+    wide: true,
   },
   {
     path: '/compress-pdf-size',

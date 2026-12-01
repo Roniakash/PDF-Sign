@@ -5,6 +5,7 @@ import { ToastContainer } from './components/ToastContainer'
 import { AuthModal } from './components/AuthModal'
 import { SignPdfPage } from './pages/SignPdfPage'
 import { MergePdfsPage } from './pages/MergePdfsPage'
+import { ReorderPagesPage } from './pages/ReorderPagesPage'
 import { CompressPdfPage } from './pages/CompressPdfPage'
 import { ConvertToPdfPage } from './pages/ConvertToPdfPage'
 import { ConvertFromPdfPage } from './pages/ConvertFromPdfPage'
@@ -29,6 +30,7 @@ function formatDate(d: Date): string {
 const PAGES: Record<string, React.FC<ToolPageProps>> = {
   '/sign-pdf': SignPdfPage,
   '/merge-pdfs': MergePdfsPage,
+  '/reorder-pdf-pages': ReorderPagesPage,
   '/compress-pdf-size': CompressPdfPage,
   '/convert-to-pdf': ConvertToPdfPage,
   '/convert-from-pdf': ConvertFromPdfPage,

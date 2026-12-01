@@ -24,6 +24,14 @@ const paths: Record<ModuleDef['icon'] | 'home', React.ReactNode> = {
       <path d="M12 18v3" />
     </>
   ),
+  reorder: (
+    <>
+      <rect x="3" y="9" width="7" height="11" rx="1.5" />
+      <rect x="14" y="9" width="7" height="11" rx="1.5" />
+      <path d="M6.5 5.5h11" />
+      <polyline points="15 3 17.5 5.5 15 8" />
+    </>
+  ),
   compress: (
     <>
       <polyline points="4 14 10 14 10 20" />

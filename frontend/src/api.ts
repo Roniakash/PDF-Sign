@@ -125,6 +125,7 @@ export async function previewPdfPage(
   pdfFile: File | Blob,
   pageNumber: number,
   dpi = 150,
+  signal?: AbortSignal,
 ): Promise<PagePreview> {
   const form = new FormData()
   form.append('pdf', pdfFile instanceof File ? pdfFile : new File([pdfFile], 'document.pdf'))
@@ -132,6 +133,7 @@ export async function previewPdfPage(
   form.append('dpi', String(dpi))
 
   const res = await axios.post(`${BASE}/preview-pdf`, form, {
+    signal,
     headers: { 'Content-Type': 'multipart/form-data' },
   })
   return res.data
@@ -214,6 +216,51 @@ export async function mergePdfs(files: File[]): Promise<Blob> {
   const form = new FormData()
   files.forEach((f) => form.append('files', f))
   return postForPdf('/merge-pdfs', form)
+}
+
+/** Put a PDF's pages in a new order: `order` holds every zero-based page index once. */
+export async function reorderPdfPages(file: File, order: number[]): Promise<Blob> {
+  const form = new FormData()
+  form.append('pdf', file)
+  form.append('order', JSON.stringify(order))
+  return postForPdf('/reorder-pdf-pages', form)
+}
+
+/**
+ * Small pictures of every page, delivered as the server draws them.
+ * Uses fetch because axios cannot read a response line by line in the browser.
+ */
+export async function streamPageThumbnails(
+  file: File,
+  signal: AbortSignal,
+  on: {
+    total: (pages: number) => void
+    images: (batch: (string | null)[]) => void // next pages in order; null = could not be drawn
+  },
+): Promise<void> {
+  const form = new FormData()
+  form.append('pdf', file)
+  const res = await fetch(`${BASE}/page-thumbnails`, { method: 'POST', body: form, signal })
+  if (!res.ok || !res.body) {
+    // Same shape as an axios error, so apiErrorMessage can read it
+    throw Object.assign(new Error('Thumbnails failed'), { response: { data: await res.blob() } })
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let rest = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    const lines = (rest + decoder.decode(value, { stream: true })).split('\n')
+    rest = lines.pop() ?? ''
+    const batch: (string | null)[] = []
+    for (const line of lines) {
+      const data = JSON.parse(line) as { total?: number; image?: string | null }
+      if (data.total !== undefined) on.total(data.total)
+      else batch.push(data.image ?? null)
+    }
+    if (batch.length) on.images(batch)
+  }
 }
 
 export type CompressLevel = 'low' | 'medium' | 'high'
