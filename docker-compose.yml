@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   # ── Python FastAPI backend ───────────────────────────────────────────────
   backend:
@@ -8,8 +6,10 @@ services:
       dockerfile: Dockerfile
     container_name: pdf_signer_backend
     restart: unless-stopped
+    # Only reachable from the server itself: the public goes through
+    # https://pdfmitra.oxland.in (see deploy/pdfmitra.oxland.in.conf)
     ports:
-      - "8012:8012"
+      - "127.0.0.1:8012:8012"
     environment:
       - PYTHONUNBUFFERED=1
       # Server processes handling requests in parallel: about one per CPU core
@@ -35,8 +35,9 @@ services:
       dockerfile: Dockerfile
     container_name: pdf_signer_frontend
     restart: unless-stopped
+    # Only reachable from the server itself: the host's nginx serves it on the domain
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090"
     depends_on:
       - backend
     networks:
